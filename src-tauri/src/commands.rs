@@ -3,13 +3,14 @@ use uuid::Uuid;
 
 use crate::models::{
     Bookmark, BootstrapPayload, BrowserSettings, BrowserStore, ButtonRect, ContentBounds,
-    PinnedSite, TabMeta, NEWTAB_URL,
+    PinnedSite, SitePermissionRule, TabMeta, NEWTAB_URL,
 };
 use crate::state::{now_millis, AppState};
 use crate::storage::save_store;
 use crate::tabs::{
-    close_tab_impl, create_tab_impl, emit_tabs_changed, navigate_tab_impl, switch_tab_impl,
-    sync_webview_visibility,
+    close_tab_impl, create_tab_impl, emit_tabs_changed, navigate_tab_impl,
+    restore_closed_tab_impl, set_tab_zoom_impl, switch_tab_impl, sync_webview_visibility,
+    toggle_mute_tab_impl, toggle_pin_tab_impl,
 };
 use crate::url_utils::resolve_omnibox_input;
 use crate::win_chrome::sync_maximize_overlay;
@@ -35,12 +36,18 @@ pub fn get_bootstrap_state(app: AppHandle) -> Result<BootstrapPayload, String> {
         active_tab_id: guard.active_tab_id.clone(),
         store: guard.store.clone(),
         downloads: guard.downloads.clone(),
+        recently_closed: guard.recently_closed.clone(),
+        blocked_logs: guard.blocked_logs.clone(),
     })
 }
 
 #[tauri::command]
-pub async fn create_tab(app: AppHandle, url: Option<String>) -> Result<TabMeta, String> {
-    create_tab_impl(&app, url)
+pub async fn create_tab(
+    app: AppHandle,
+    url: Option<String>,
+    is_private: Option<bool>,
+) -> Result<TabMeta, String> {
+    create_tab_impl(&app, url, is_private.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -49,8 +56,28 @@ pub async fn close_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn restore_closed_tab(app: AppHandle) -> Result<Option<TabMeta>, String> {
+    restore_closed_tab_impl(&app)
+}
+
+#[tauri::command]
 pub async fn switch_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
     switch_tab_impl(&app, &tab_id)
+}
+
+#[tauri::command]
+pub fn toggle_pin_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+    toggle_pin_tab_impl(&app, &tab_id)
+}
+
+#[tauri::command]
+pub fn toggle_mute_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+    toggle_mute_tab_impl(&app, &tab_id)
+}
+
+#[tauri::command]
+pub fn set_tab_zoom(app: AppHandle, tab_id: String, zoom_level: f64) -> Result<(), String> {
+    set_tab_zoom_impl(&app, &tab_id, zoom_level)
 }
 
 #[tauri::command]
@@ -113,6 +140,57 @@ pub async fn tab_go_home(app: AppHandle, tab_id: String) -> Result<(), String> {
         homepage
     };
     navigate_tab_impl(&app, &tab_id, &target)
+}
+
+#[tauri::command]
+pub fn find_in_page(
+    app: AppHandle,
+    tab_id: String,
+    query: String,
+    backwards: Option<bool>,
+) -> Result<(), String> {
+    let Some((label, is_internal)) = active_webview_label(&app, &tab_id) else {
+        return Ok(());
+    };
+    if !is_internal && !query.trim().is_empty() {
+        if let Some(wv) = app.get_webview(&label) {
+            let serialized = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".to_string());
+            let dir = if backwards.unwrap_or(false) {
+                "true"
+            } else {
+                "false"
+            };
+            let script = format!("window.find({serialized}, false, {dir}, true, false, true, false)");
+            let _ = wv.eval(&script);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn apply_reader_mode(app: AppHandle, tab_id: String, enabled: bool) -> Result<(), String> {
+    let Some((label, is_internal)) = active_webview_label(&app, &tab_id) else {
+        return Ok(());
+    };
+    if !is_internal {
+        if let Some(wv) = app.get_webview(&label) {
+            let script = if enabled {
+                r#"(function(){
+                    let st = document.getElementById('diynosk-reader-style');
+                    if (!st) {
+                      st = document.createElement('style');
+                      st.id = 'diynosk-reader-style';
+                      st.textContent = 'html,body{background:#16181D!important;color:#E8EAED!important;font-family:Georgia,serif!important;line-height:1.75!important;} body{max-width:740px!important;margin:40px auto!important;padding:0 24px!important;} nav,aside,header,footer,.ad,[class*="banner"]{display:none!important;} a{color:#60A5FA!important;}';
+                      document.head.appendChild(st);
+                    }
+                })();"#
+            } else {
+                r#"(function(){ const st = document.getElementById('diynosk-reader-style'); if (st) st.remove(); })();"#
+            };
+            let _ = wv.eval(script);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -236,6 +314,61 @@ pub fn clear_history(app: AppHandle) -> Result<BrowserStore, String> {
 }
 
 #[tauri::command]
+pub fn clear_browsing_data(
+    app: AppHandle,
+    clear_history: bool,
+    clear_downloads: bool,
+    clear_permissions: bool,
+    clear_closed_tabs: bool,
+) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if clear_history {
+            guard.store.history.clear();
+        }
+        if clear_downloads {
+            guard.downloads.clear();
+        }
+        if clear_permissions {
+            guard.store.site_permissions.clear();
+        }
+        if clear_closed_tabs {
+            guard.recently_closed.clear();
+        }
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    emit_tabs_changed(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn update_site_permission(
+    app: AppHandle,
+    rule: SitePermissionRule,
+) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard
+            .store
+            .site_permissions
+            .retain(|existing| existing.origin != rule.origin);
+        guard.store.site_permissions.push(rule);
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
 pub fn save_pinned_site(
     app: AppHandle,
     title: String,
@@ -289,9 +422,11 @@ pub fn update_settings(app: AppHandle, settings: BrowserSettings) -> Result<Brow
         guard.store.settings = settings;
         guard.store.clone()
     };
-    app.state::<AppState>()
-        .adblock
-        .update(snapshot.settings.adblock_enabled, &snapshot.settings.custom_blocked_domains);
+    app.state::<AppState>().adblock.update(
+        snapshot.settings.adblock_enabled,
+        snapshot.settings.block_scripts,
+        &snapshot.settings.custom_blocked_domains,
+    );
     save_store(&app, &snapshot)?;
     emit_tabs_changed(&app);
     Ok(snapshot)

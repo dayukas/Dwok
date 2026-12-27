@@ -2,20 +2,30 @@ import { FormEvent, RefObject } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
-  Download,
-  History,
+  BookOpen,
+  Columns2,
+  EyeOff,
   Home,
   Lock,
+  MoreVertical,
   RotateCw,
   Search,
-  Settings,
   Shield,
+  ShieldAlert,
   ShieldOff,
   Star,
+  User,
 } from 'lucide-react';
-import { DrawerTab, TabLayoutMode, TabMeta } from '../../types/browser';
-import { isSecureUrl } from '../../utils/url';
+import { Bookmark, TabMeta } from '../../types/browser';
+import { getDisplayHost, isSecureUrl } from '../../utils/url';
+
+export type ActivePopover =
+  | 'shields'
+  | 'site-info'
+  | 'zoom'
+  | 'profile'
+  | 'menu'
+  | null;
 
 interface OmniboxBarProps {
   activeTab: TabMeta | null;
@@ -25,8 +35,12 @@ interface OmniboxBarProps {
   isBookmarked: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  tabLayout: TabLayoutMode;
-  activeDrawer: DrawerTab;
+  bookmarksBarVisible: boolean;
+  bookmarks: Bookmark[];
+  splitActive: boolean;
+  readerMode: boolean;
+  activeProfile: string;
+  activePopover: ActivePopover;
   accentColor: string;
   inputRef: RefObject<HTMLInputElement | null>;
   onAddressChange: (value: string) => void;
@@ -36,8 +50,11 @@ interface OmniboxBarProps {
   onReload: () => void;
   onGoHome: () => void;
   onToggleBookmark: () => void;
-  onToggleAdblock: () => void;
-  onOpenDrawer: (drawer: DrawerTab) => void;
+  onToggleSplit: () => void;
+  onToggleReaderMode: () => void;
+  onTogglePopover: (popover: Exclude<ActivePopover, null>) => void;
+  onOpenFind: () => void;
+  onNavigateBookmark: (url: string) => void;
 }
 
 export function OmniboxBar({
@@ -48,8 +65,12 @@ export function OmniboxBar({
   isBookmarked,
   canGoBack,
   canGoForward,
-  tabLayout,
-  activeDrawer,
+  bookmarksBarVisible,
+  bookmarks,
+  splitActive,
+  readerMode,
+  activeProfile,
+  activePopover,
   accentColor,
   inputRef,
   onAddressChange,
@@ -59,8 +80,11 @@ export function OmniboxBar({
   onReload,
   onGoHome,
   onToggleBookmark,
-  onToggleAdblock,
-  onOpenDrawer,
+  onToggleSplit,
+  onToggleReaderMode,
+  onTogglePopover,
+  onOpenFind,
+  onNavigateBookmark,
 }: OmniboxBarProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -68,186 +92,279 @@ export function OmniboxBar({
     inputRef.current?.blur();
   };
 
+  const isInternal = !activeTab || activeTab.isInternal;
   const secure = activeTab ? isSecureUrl(activeTab.url) : false;
+  const zoomPercent = Math.round((activeTab?.zoomLevel ?? 1) * 100);
 
   return (
-    <div className="relative flex h-12 shrink-0 items-center gap-2 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-bg)] px-3">
-      {/* Navigation controls */}
-      <div className="flex items-center gap-0.5 shrink-0">
-        <button
-          type="button"
-          onClick={onGoBack}
-          disabled={!canGoBack}
-          aria-label="Back"
-          title="Back"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] transition-colors hover:bg-white/6 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={onGoForward}
-          disabled={!canGoForward}
-          aria-label="Forward"
-          title="Forward"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] transition-colors hover:bg-white/6 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
-        >
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={onReload}
-          aria-label="Reload page"
-          title="Reload (Ctrl+R)"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] transition-colors hover:bg-white/6 hover:text-white"
-        >
-          <RotateCw
-            className={`h-3.5 w-3.5 ${activeTab?.isLoading ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-        </button>
-        <button
-          type="button"
-          onClick={onGoHome}
-          aria-label="Home"
-          title="Home"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] transition-colors hover:bg-white/6 hover:text-white"
-        >
-          <Home className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Omnibox input */}
-      <form
-        onSubmit={handleSubmit}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-3 py-1.5 transition-colors focus-within:border-white/25 focus-within:bg-[var(--diynosk-surface-elevated)]"
-      >
-        <span className="shrink-0 text-[#737C8C]" aria-hidden="true">
-          {secure ? (
-            <Lock className="h-3.5 w-3.5 text-[#10B981]" />
-          ) : (
-            <Search className="h-3.5 w-3.5" />
-          )}
-        </span>
-
-        <label htmlFor="diynosk-omnibox" className="sr-only">
-          Search or enter web address
-        </label>
-        <input
-          ref={inputRef}
-          id="diynosk-omnibox"
-          type="text"
-          value={addressValue}
-          onChange={(e) => onAddressChange(e.target.value)}
-          onFocus={(e) => e.currentTarget.select()}
-          placeholder="Search or enter website URL"
-          spellCheck={false}
-          autoComplete="off"
-          className="w-full min-w-0 bg-transparent text-sm text-[#ECEEF2] placeholder:text-[#6D7584] focus:outline-none"
-        />
-
-        {activeTab && !activeTab.isInternal && (
+    <div className="relative shrink-0 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-toolbar)]">
+      {/* Main Brave/Chrome Navigation Toolbar */}
+      <div className="relative flex h-11 items-center gap-1.5 px-2.5">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={onToggleBookmark}
-            aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-            aria-pressed={isBookmarked}
-            title="Bookmark (Ctrl+D)"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#8E96A6] transition-colors hover:bg-white/8 hover:text-white"
+            onClick={onGoBack}
+            disabled={!canGoBack}
+            aria-label="Back"
+            title="Back"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
           >
-            <Star
-              className="h-3.5 w-3.5"
-              style={isBookmarked ? { color: accentColor, fill: accentColor } : undefined}
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={onGoForward}
+            disabled={!canGoForward}
+            aria-label="Forward"
+            title="Forward"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
+          >
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={onReload}
+            aria-label="Reload page"
+            title="Reload (Ctrl+R)"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            <RotateCw
+              className={`h-3.5 w-3.5 ${activeTab?.isLoading ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
           </button>
-        )}
-      </form>
+          <button
+            type="button"
+            onClick={onGoHome}
+            aria-label="Home"
+            title="Home"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            <Home className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
 
-      {/* Right controls */}
-      <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={onToggleAdblock}
-          aria-pressed={adblockEnabled}
-          aria-label={
-            adblockEnabled
-              ? `Ad and tracker blocker on, ${totalBlocked} blocked`
-              : 'Ad and tracker blocker off'
-          }
-          title={adblockEnabled ? 'Disable domain blocker' : 'Enable domain blocker'}
-          className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-            adblockEnabled
-              ? 'text-[#D5DAE3] hover:bg-white/6 hover:text-white'
-              : 'text-[#6D7584] hover:bg-white/6 hover:text-[#D5DAE3]'
+        {/* Chrome/Brave Pill-Shaped Omnibox */}
+        <form
+          onSubmit={handleSubmit}
+          className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full border bg-[var(--diynosk-omnibox)] px-2 transition-colors ${
+            activeTab?.isPrivate
+              ? 'border-[#8B5CF6]/45 focus-within:border-[#8B5CF6]'
+              : 'border-transparent focus-within:border-[var(--diynosk-accent)]'
           }`}
         >
-          {adblockEnabled ? (
-            <Shield className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-          ) : (
-            <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span className="font-mono-tabular">{adblockEnabled ? totalBlocked : 'Off'}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onTogglePopover('site-info')}
+            aria-label="Site information and permissions"
+            aria-expanded={activePopover === 'site-info'}
+            title="View site information & permissions"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            {activeTab?.isPrivate ? (
+              <EyeOff className="h-3.5 w-3.5 text-[#A78BFA]" aria-hidden="true" />
+            ) : isInternal ? (
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : secure ? (
+              <Lock className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+            ) : (
+              <ShieldAlert className="h-3.5 w-3.5 text-[#F59E0B]" aria-hidden="true" />
+            )}
+          </button>
 
-        {tabLayout === 'topbar' && (
-          <>
-            <button
-              type="button"
-              onClick={() => onOpenDrawer(activeDrawer === 'bookmarks' ? null : 'bookmarks')}
-              aria-label="Bookmarks"
-              title="Bookmarks"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] hover:bg-white/6 hover:text-white"
-            >
-              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenDrawer(activeDrawer === 'history' ? null : 'history')}
-              aria-label="History"
-              title="History (Ctrl+H)"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] hover:bg-white/6 hover:text-white"
-            >
-              <History className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenDrawer(activeDrawer === 'downloads' ? null : 'downloads')}
-              aria-label="Downloads"
-              title="Downloads"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[#9BA3B4] hover:bg-white/6 hover:text-white"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </>
+          <label htmlFor="diynosk-omnibox" className="sr-only">
+            Search or enter web address
+          </label>
+          <input
+            ref={inputRef}
+            id="diynosk-omnibox"
+            type="text"
+            value={addressValue}
+            onChange={(e) => onAddressChange(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            placeholder={
+              activeTab?.isPrivate
+                ? 'Private browsing · history & cookies stay unrecorded'
+                : 'Search web or type a URL'
+            }
+            spellCheck={false}
+            autoComplete="off"
+            className="w-full min-w-0 bg-transparent text-[13px] text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
+          />
+
+          <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
+            {zoomPercent !== 100 && (
+              <button
+                type="button"
+                onClick={() => onTogglePopover('zoom')}
+                aria-label={`Page zoom ${zoomPercent}%`}
+                title="Adjust page zoom (Ctrl+0 to reset)"
+                className="font-mono-tabular rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
+              >
+                {zoomPercent}%
+              </button>
+            )}
+
+            {!isInternal && (
+              <button
+                type="button"
+                onClick={onToggleReaderMode}
+                aria-label={readerMode ? 'Exit reader mode' : 'Enter reader mode'}
+                aria-pressed={readerMode}
+                title="Toggle Reader Mode"
+                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+                  readerMode
+                    ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                    : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {!isInternal && (
+              <button
+                type="button"
+                onClick={onToggleBookmark}
+                aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+                aria-pressed={isBookmarked}
+                title="Bookmark (Ctrl+D)"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+              >
+                <Star
+                  className="h-3.5 w-3.5"
+                  style={isBookmarked ? { color: accentColor, fill: accentColor } : undefined}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
+        </form>
+
+        {/* Brave Shields + Split View + Find + Profile + Chromium 3-Dot Menu */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onTogglePopover('shields')}
+            aria-expanded={activePopover === 'shields'}
+            aria-label={
+              adblockEnabled
+                ? `Diynosk Shields active, ${totalBlocked} blocked`
+                : 'Diynosk Shields off'
+            }
+            title="Diynosk Shields (Ads, Trackers & Fingerprinting)"
+            className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              activePopover === 'shields'
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]'
+            }`}
+          >
+            {adblockEnabled ? (
+              <Shield className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+            ) : (
+              <ShieldOff className="h-4 w-4 text-[var(--diynosk-muted)]" aria-hidden="true" />
+            )}
+            <span className="font-mono-tabular text-[11px]">
+              {adblockEnabled ? totalBlocked : 'Off'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleSplit}
+            aria-label={splitActive ? 'Close split view' : 'Open split view'}
+            aria-pressed={splitActive}
+            title="Split View (Ctrl+\)"
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+              splitActive
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFind}
+            aria-label="Find in page"
+            title="Find in page (Ctrl+F)"
+            className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTogglePopover('profile')}
+            aria-label={`Profile ${activeProfile}`}
+            aria-expanded={activePopover === 'profile'}
+            title={`Active identity: ${activeProfile}`}
+            className={`flex h-8 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              activePopover === 'profile'
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            <User className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden md:inline text-[11px]">{activeProfile}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTogglePopover('menu')}
+            aria-label="Browser menu"
+            aria-expanded={activePopover === 'menu'}
+            title="Customize and control Diynosk"
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+              activePopover === 'menu'
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            <MoreVertical className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Loading hairline indicator */}
+        {activeTab?.isLoading && (
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-transparent"
+            aria-hidden="true"
+          >
+            <div
+              className="animate-diynosk-progress h-full w-1/3"
+              style={{ backgroundColor: accentColor }}
+            />
+          </div>
         )}
-
-        <button
-          type="button"
-          onClick={() => onOpenDrawer(activeDrawer === 'settings' ? null : 'settings')}
-          aria-label="Browser settings"
-          title="Settings"
-          className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
-            activeDrawer === 'settings'
-              ? 'bg-white/10 text-white'
-              : 'text-[#9BA3B4] hover:bg-white/6 hover:text-white'
-          }`}
-        >
-          <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
       </div>
 
-      {/* Loading hairline indicator */}
-      {activeTab?.isLoading && (
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-transparent"
-          aria-hidden="true"
+      {/* Chromium-style Bookmarks Bar */}
+      {bookmarksBarVisible && (
+        <nav
+          aria-label="Bookmarks bar"
+          className="diynosk-scroll flex h-8 items-center gap-1 overflow-x-auto border-t border-[var(--diynosk-border)] px-3 text-xs"
         >
-          <div
-            className="animate-diynosk-progress h-full w-1/3"
-            style={{ backgroundColor: accentColor }}
-          />
-        </div>
+          {bookmarks.length === 0 ? (
+            <span className="text-[11px] text-[var(--diynosk-muted)]">
+              Bookmarks bar empty — press Ctrl+D to bookmark any site
+            </span>
+          ) : (
+            bookmarks.slice(0, 12).map((bm) => (
+              <button
+                key={bm.id}
+                type="button"
+                onClick={() => onNavigateBookmark(bm.url)}
+                title={`${bm.title} — ${getDisplayHost(bm.url)}`}
+                className="flex h-6 max-w-[160px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+              >
+                <Star className="h-3 w-3 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                <span className="truncate">{bm.title}</span>
+              </button>
+            ))
+          )}
+        </nav>
       )}
     </div>
   );

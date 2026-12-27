@@ -1,15 +1,79 @@
-import { BrowserStore, NEWTAB_URL, TabMeta } from '../types/browser';
+import {
+  BrowserStore,
+  NEWTAB_URL,
+  SitePermissionRule,
+  TabMeta,
+} from '../types/browser';
 
 export const APP_VERSION = '0.1.0';
-export const WEB_PREVIEW_STORAGE_KEY = 'diynosk_browser_preview_store_v1';
+export const WEB_PREVIEW_STORAGE_KEY = 'diynosk_browser_preview_store_v2';
 
 export const ACCENT_PRESETS = [
   { id: 'rust', label: 'Rust Vermilion', hex: '#D9531E' },
-  { id: 'glacier', label: 'Glacier Blue', hex: '#3B82F6' },
-  { id: 'sage', label: 'Sage Mint', hex: '#10B981' },
-  { id: 'iris', label: 'Iris Violet', hex: '#8B5CF6' },
+  { id: 'glacier', label: 'Chrome Blue', hex: '#3B82F6' },
+  { id: 'sage', label: 'Shield Mint', hex: '#10B981' },
+  { id: 'iris', label: 'Private Iris', hex: '#8B5CF6' },
   { id: 'amber', label: 'Amber Gold', hex: '#F59E0B' },
 ] as const;
+
+export const PROFILE_PRESETS = [
+  { id: 'Default', label: 'Personal', note: 'Standard shields & saved bookmarks' },
+  { id: 'Work', label: 'Work', note: 'Strict script & work isolation' },
+  { id: 'Research', label: 'Research', note: 'Reader-first & zero-history bias' },
+] as const;
+
+export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] as const;
+
+export function clampZoom(value: number): number {
+  return Math.min(2.0, Math.max(0.5, Math.round(value * 100) / 100));
+}
+
+export function stepZoom(current: number, direction: 1 | -1): number {
+  if (direction === 1) {
+    const next = ZOOM_STEPS.find((z) => z > current + 0.01);
+    return next ?? 2.0;
+  }
+  const rev = [...ZOOM_STEPS].reverse();
+  const next = rev.find((z) => z < current - 0.01);
+  return next ?? 0.5;
+}
+
+export function sortTabsPinnedFirst(tabs: TabMeta[]): TabMeta[] {
+  const pinned = tabs.filter((t) => t.isPinned);
+  const regular = tabs.filter((t) => !t.isPinned);
+  return [...pinned, ...regular];
+}
+
+export function resolveSitePermission(
+  rules: SitePermissionRule[],
+  origin: string
+): SitePermissionRule {
+  const existing = rules.find((r) => r.origin === origin);
+  if (existing) return existing;
+  // RustChrome zero-trust baseline: deny/ask by default until explicitly granted
+  return {
+    origin,
+    camera: 'deny',
+    microphone: 'deny',
+    location: 'deny',
+    notifications: 'deny',
+  };
+}
+
+export function countFindMatches(text: string, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 0;
+  const hay = text.toLowerCase();
+  let count = 0;
+  let pos = 0;
+  while (pos <= hay.length) {
+    const found = hay.indexOf(q, pos);
+    if (found === -1) break;
+    count += 1;
+    pos = found + q.length;
+  }
+  return count;
+}
 
 export function createDefaultStore(): BrowserStore {
   return {
@@ -32,6 +96,12 @@ export function createDefaultStore(): BrowserStore {
         url: 'https://developer.mozilla.org/',
         createdAt: 1735200002000,
       },
+      {
+        id: 'bm-github',
+        title: 'GitHub',
+        url: 'https://github.com/',
+        createdAt: 1735200003000,
+      },
     ],
     history: [
       {
@@ -48,23 +118,29 @@ export function createDefaultStore(): BrowserStore {
       },
     ],
     pinnedSites: [
-      { id: 'pin-github', title: 'GitHub', url: 'https://github.com/', accent: '#8E96A6' },
+      { id: 'pin-github', title: 'GitHub', url: 'https://github.com/', accent: '#4B5563' },
       { id: 'pin-rust', title: 'Rust', url: 'https://www.rust-lang.org/', accent: '#D9531E' },
-      { id: 'pin-tauri', title: 'Tauri', url: 'https://v2.tauri.app/', accent: '#24C8DB' },
-      { id: 'pin-mdn', title: 'MDN Docs', url: 'https://developer.mozilla.org/', accent: '#3B82F6' },
-      { id: 'pin-crates', title: 'Crates.io', url: 'https://crates.io/', accent: '#F59E0B' },
-      { id: 'pin-wiki', title: 'Wikipedia', url: 'https://www.wikipedia.org/', accent: '#8B5CF6' },
+      { id: 'pin-tauri', title: 'Tauri', url: 'https://v2.tauri.app/', accent: '#0891B2' },
+      { id: 'pin-mdn', title: 'MDN Docs', url: 'https://developer.mozilla.org/', accent: '#2563EB' },
+      { id: 'pin-crates', title: 'Crates.io', url: 'https://crates.io/', accent: '#D97706' },
+      { id: 'pin-wiki', title: 'Wikipedia', url: 'https://www.wikipedia.org/', accent: '#7C3AED' },
     ],
     settings: {
       searchEngine: 'duckduckgo',
-      theme: 'obsidian',
+      theme: 'chrome-dark',
       accentColor: '#D9531E',
-      tabLayout: 'sidebar',
+      tabLayout: 'topbar',
       homepage: NEWTAB_URL,
       adblockEnabled: true,
       customBlockedDomains: [],
+      bookmarksBarVisible: true,
+      fingerprintProtection: 'standard',
+      httpsUpgrade: true,
+      blockScripts: false,
+      activeProfile: 'Default',
     },
     totalBlocked: 14,
+    sitePermissions: [],
   };
 }
 
@@ -116,8 +192,8 @@ export function getPreviewPageContent(rawUrl: string): PreviewPageContent {
           body: 'Use Window::add_child with WebviewBuilder to mount lightweight independent tab webviews beneath the frameless shell chrome.',
         },
         {
-          heading: 'Matched Resource · Rust Memory Safety',
-          body: 'All tab state, adblock rules, and atomic store persistence execute inside Rust with short-lived MutexGuards.',
+          heading: 'Matched Resource · Anti-Fingerprinting Shield',
+          body: 'Pre-parse initialization scripts mask hardware concurrency, device memory, and canvas readout noise before third-party scripts inspect the navigator.',
         },
       ],
       quickLinks: [
@@ -205,11 +281,11 @@ export function getPreviewPageContent(rawUrl: string): PreviewPageContent {
     sections: [
       {
         heading: 'Live Navigation Ready on Windows',
-        body: 'This hosted web preview simulates multi-tab navigation, history stacks, bookmarks, and domain blocking locally so you can test the browser UI from any OS.',
+        body: 'This hosted web preview simulates multi-tab navigation, history stacks, bookmarks, split view, reader mode, and domain blocking locally so you can test every feature from any OS.',
       },
       {
         heading: 'Privacy & Protocol Guard',
-        body: 'Navigation enforces an http/https allowlist and checks every request host against built-in and custom tracker domain rules before rendering.',
+        body: 'Navigation enforces an http/https allowlist, upgrades eligible links to HTTPS, and checks requests against Brave adblock-rust rules before rendering.',
       },
     ],
     quickLinks: [

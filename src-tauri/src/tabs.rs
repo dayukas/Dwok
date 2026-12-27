@@ -11,15 +11,21 @@ use uuid::Uuid;
 
 use crate::adblock::blocked_domain_for_url;
 use crate::models::{
-    BlockedEvent, ContentBounds, DownloadItem, HistoryEntry, TabMeta, TabsChangedEvent, NEWTAB_URL,
+    BlockedEvent, BlockedRequestLog, ClosedTabEntry, ContentBounds, DownloadItem, HistoryEntry,
+    TabMeta, TabsChangedEvent, NEWTAB_URL,
 };
 use crate::state::{now_millis, AppState};
 use crate::storage::save_store;
 use crate::url_utils::{favicon_url_for, is_safe_web_url, resolve_omnibox_input};
 use crate::win_chrome::sync_maximize_overlay;
-use crate::win_webview2::{attach_tab_webview2_hooks, set_webview_memory_low};
+use crate::win_webview2::{
+    attach_tab_webview2_hooks, build_fingerprint_init_script, set_webview_memory_low,
+    set_webview_muted,
+};
 
 const MAX_HISTORY_ENTRIES: usize = 500;
+const MAX_CLOSED_TABS: usize = 20;
+const MAX_BLOCKED_LOGS: usize = 150;
 const SHELL_LABEL: &str = "shell";
 const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -28,10 +34,29 @@ const MAIN_WINDOW_LABEL: &str = "main";
 /// avoid WebView2 `HRESULT(0x8007134f)` initialization failures.
 const TAB_BROWSER_ARGS: &str = "--disable-extensions --disable-component-update";
 
-fn tabs_profile_dir(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_local_data_dir().ok()?.join("tabs_profile");
+fn tabs_profile_dir(app: &AppHandle, is_private: bool) -> Option<PathBuf> {
+    let folder = if is_private {
+        "incognito_profile"
+    } else {
+        "tabs_profile"
+    };
+    let dir = app.path().app_local_data_dir().ok()?.join(folder);
     let _ = fs::create_dir_all(&dir);
     Some(dir)
+}
+
+fn maybe_upgrade_https(raw: String, https_upgrade: bool) -> String {
+    if !https_upgrade || !raw.starts_with("http://") {
+        return raw;
+    }
+    if let Ok(mut parsed) = Url::parse(&raw) {
+        let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+        if host != "localhost" && host != "127.0.0.1" && !host.starts_with("192.168.") {
+            let _ = parsed.set_scheme("https");
+            return parsed.to_string();
+        }
+    }
+    raw
 }
 
 pub fn emit_tabs_changed(app: &AppHandle) {
@@ -43,6 +68,7 @@ pub fn emit_tabs_changed(app: &AppHandle) {
         TabsChangedEvent {
             tabs: guard.tabs.clone(),
             active_tab_id: guard.active_tab_id.clone(),
+            recently_closed: guard.recently_closed.clone(),
         }
     };
     let _ = app.emit_to(
@@ -67,8 +93,21 @@ fn emit_downloads_changed(app: &AppHandle) {
     );
 }
 
-/// Records a blocked tracker hit, persists counters cleanly, and notifies the shell UI.
-pub fn record_blocked_event(app: &AppHandle, tab_id: &str, domain: String) {
+/// Records a blocked tracker hit, appends to live inspector ring buffer, persists counters, and notifies the shell UI.
+pub fn record_blocked_event(
+    app: &AppHandle,
+    tab_id: &str,
+    domain: String,
+    resource_type: String,
+) {
+    let log = BlockedRequestLog {
+        id: format!("blk-{}", Uuid::new_v4().simple()),
+        tab_id: tab_id.to_string(),
+        domain: domain.clone(),
+        resource_type,
+        timestamp: now_millis(),
+    };
+
     let (total_blocked, snapshot) = {
         let state = app.state::<AppState>();
         let Ok(mut guard) = state.inner.lock() else {
@@ -77,6 +116,10 @@ pub fn record_blocked_event(app: &AppHandle, tab_id: &str, domain: String) {
         guard.store.total_blocked += 1;
         if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
             tab.blocked_count += 1;
+        }
+        guard.blocked_logs.insert(0, log.clone());
+        if guard.blocked_logs.len() > MAX_BLOCKED_LOGS {
+            guard.blocked_logs.truncate(MAX_BLOCKED_LOGS);
         }
         (guard.store.total_blocked, guard.store.clone())
     };
@@ -88,13 +131,14 @@ pub fn record_blocked_event(app: &AppHandle, tab_id: &str, domain: String) {
             tab_id: tab_id.to_string(),
             domain,
             total_blocked,
+            log,
         },
     );
     emit_tabs_changed(app);
 }
 
-fn push_history_entry(app: &AppHandle, title: String, url: String) {
-    if url == NEWTAB_URL || url.starts_with("about:") {
+fn push_history_entry(app: &AppHandle, title: String, url: String, is_private: bool) {
+    if is_private || url == NEWTAB_URL || url.starts_with("about:") {
         return;
     }
     let snapshot = {
@@ -204,9 +248,21 @@ fn spawn_child_webview(
     webview_label: &str,
     parsed_url: Url,
     bounds: ContentBounds,
+    is_private: bool,
+    zoom_level: f64,
+    is_muted: bool,
 ) -> Result<(), String> {
     let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
         return Err("Main browser window is unavailable".to_string());
+    };
+
+    let fingerprint_mode = {
+        let state = app.state::<AppState>();
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.settings.fingerprint_protection.clone()
     };
 
     let nav_app = app.clone();
@@ -223,8 +279,16 @@ fn spawn_child_webview(
         WebviewBuilder::new(webview_label.to_string(), WebviewUrl::External(parsed_url))
             .additional_browser_args(TAB_BROWSER_ARGS);
 
-    if let Some(profile_dir) = tabs_profile_dir(app) {
+    if is_private {
+        builder = builder.incognito(true);
+    }
+
+    if let Some(profile_dir) = tabs_profile_dir(app, is_private) {
         builder = builder.data_directory(profile_dir);
+    }
+
+    if let Some(script) = build_fingerprint_init_script(&fingerprint_mode) {
+        builder = builder.initialization_script(script);
     }
 
     builder = builder
@@ -249,7 +313,7 @@ fn spawn_child_webview(
                 let stats_app = nav_app.clone();
                 let stats_tab = nav_tab_id.clone();
                 std::thread::spawn(move || {
-                    record_blocked_event(&stats_app, &stats_tab, domain);
+                    record_blocked_event(&stats_app, &stats_tab, domain, "document".to_string());
                 });
                 return false;
             }
@@ -277,7 +341,7 @@ fn spawn_child_webview(
                 let stats_app = popup_app.clone();
                 let stats_tab = popup_tab_id.clone();
                 std::thread::spawn(move || {
-                    record_blocked_event(&stats_app, &stats_tab, domain);
+                    record_blocked_event(&stats_app, &stats_tab, domain, "popup".to_string());
                 });
                 return NewWindowResponse::Deny;
             }
@@ -286,7 +350,7 @@ fn spawn_child_webview(
             let next_app = popup_app.clone();
             let target_url = url.to_string();
             std::thread::spawn(move || {
-                let _ = create_tab_impl(&next_app, Some(target_url));
+                let _ = create_tab_impl(&next_app, Some(target_url), is_private);
             });
             NewWindowResponse::Deny
         })
@@ -295,20 +359,20 @@ fn spawn_child_webview(
             if clean.is_empty() {
                 return;
             }
-            let updated_url = {
+            let updated = {
                 let state = title_app.state::<AppState>();
                 let Ok(mut guard) = state.inner.lock() else {
                     return;
                 };
-                let mut found_url = None;
+                let mut found = None;
                 if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == title_tab_id) {
                     tab.title = clean.clone();
-                    found_url = Some(tab.url.clone());
+                    found = Some((tab.url.clone(), tab.is_private));
                 }
-                found_url
+                found
             };
-            if let Some(url) = updated_url {
-                push_history_entry(&title_app, clean, url);
+            if let Some((url, private_mode)) = updated {
+                push_history_entry(&title_app, clean, url, private_mode);
             }
             emit_tabs_changed(&title_app);
         })
@@ -318,27 +382,30 @@ fn spawn_child_webview(
             let url_str = url.to_string();
             let favicon = favicon_url_for(&url);
 
-            let tab_title = {
+            let loaded_info = {
                 let state = load_app.state::<AppState>();
                 let Ok(mut guard) = state.inner.lock() else {
                     return;
                 };
-                let mut out_title = String::new();
+                let mut out_info = None;
                 if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == load_tab_id) {
                     tab.url = url_str.clone();
                     tab.favicon = favicon;
                     tab.is_loading = is_loading;
                     tab.is_internal = false;
-                    if tab.title.is_empty() || tab.title == "New Tab" {
+                    if tab.title.is_empty() || tab.title == "New Tab" || tab.title == "Private Tab"
+                    {
                         tab.title = url.host_str().unwrap_or("Loading").to_string();
                     }
-                    out_title = tab.title.clone();
+                    out_info = Some((tab.title.clone(), tab.is_private));
                 }
-                out_title
+                out_info
             };
 
             if !is_loading {
-                push_history_entry(&load_app, tab_title, url_str);
+                if let Some((tab_title, private_mode)) = loaded_info {
+                    push_history_entry(&load_app, tab_title, url_str, private_mode);
+                }
             }
             emit_tabs_changed(&load_app);
         })
@@ -402,14 +469,27 @@ fn spawn_child_webview(
         )
         .map_err(|e| format!("Failed to create tab webview: {e}"))?;
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if (zoom_level - 1.0).abs() > 0.001 {
+        let _ = child_webview.set_zoom(zoom_level);
+    }
+
+    if is_muted {
+        set_webview_muted(&child_webview, true);
+    }
+
     // Bind Windows WebView2 shortcut forwarding + sub-resource adblock interception.
     attach_tab_webview2_hooks(app, &child_webview, tab_id);
 
     Ok(())
 }
 
-pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMeta, String> {
-    let (search_engine, bounds) = {
+pub fn create_tab_impl(
+    app: &AppHandle,
+    raw_url: Option<String>,
+    is_private: bool,
+) -> Result<TabMeta, String> {
+    let (search_engine, https_upgrade, bounds) = {
         let state = app.state::<AppState>();
         let guard = state
             .inner
@@ -417,17 +497,25 @@ pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMe
             .map_err(|_| "State lock poisoned".to_string())?;
         (
             guard.store.settings.search_engine.clone(),
+            guard.store.settings.https_upgrade,
             guard.content_bounds,
         )
     };
 
-    let resolved = resolve_omnibox_input(raw_url.as_deref().unwrap_or(NEWTAB_URL), &search_engine);
+    let resolved = maybe_upgrade_https(
+        resolve_omnibox_input(raw_url.as_deref().unwrap_or(NEWTAB_URL), &search_engine),
+        https_upgrade,
+    );
     let is_internal = resolved == NEWTAB_URL;
     let id = Uuid::new_v4().simple().to_string();
     let webview_label = format!("tab-{}", &id[..12]);
 
     let title = if is_internal {
-        "New Tab".to_string()
+        if is_private {
+            "Private Tab".to_string()
+        } else {
+            "New Tab".to_string()
+        }
     } else {
         Url::parse(&resolved)
             .ok()
@@ -450,6 +538,10 @@ pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMe
         is_loading: !is_internal,
         is_internal,
         blocked_count: 0,
+        is_pinned: false,
+        is_muted: false,
+        is_private,
+        zoom_level: 1.0,
     };
 
     {
@@ -464,7 +556,7 @@ pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMe
 
     if !is_internal {
         let parsed = Url::parse(&resolved).map_err(|e| format!("Invalid URL: {e}"))?;
-        spawn_child_webview(app, &id, &webview_label, parsed, bounds)?;
+        spawn_child_webview(app, &id, &webview_label, parsed, bounds, is_private, 1.0, false)?;
     }
 
     sync_webview_visibility(app);
@@ -473,7 +565,7 @@ pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMe
 }
 
 pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Result<(), String> {
-    let (search_engine, bounds, existing_label, was_internal) = {
+    let (search_engine, https_upgrade, bounds, existing_label, was_internal, is_private, zoom_level, is_muted) = {
         let state = app.state::<AppState>();
         let guard = state
             .inner
@@ -484,13 +576,20 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
         };
         (
             guard.store.settings.search_engine.clone(),
+            guard.store.settings.https_upgrade,
             guard.content_bounds,
             tab.webview_label.clone(),
             tab.is_internal,
+            tab.is_private,
+            tab.zoom_level,
+            tab.is_muted,
         )
     };
 
-    let resolved = resolve_omnibox_input(raw_input, &search_engine);
+    let resolved = maybe_upgrade_https(
+        resolve_omnibox_input(raw_input, &search_engine),
+        https_upgrade,
+    );
     let target_internal = resolved == NEWTAB_URL;
 
     if target_internal {
@@ -499,7 +598,11 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
             if let Ok(mut guard) = state.inner.lock() {
                 if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
                     tab.url = NEWTAB_URL.to_string();
-                    tab.title = "New Tab".to_string();
+                    tab.title = if tab.is_private {
+                        "Private Tab".to_string()
+                    } else {
+                        "New Tab".to_string()
+                    };
                     tab.favicon = None;
                     tab.is_loading = false;
                     tab.is_internal = true;
@@ -532,7 +635,16 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
     }
 
     if was_internal || app.get_webview(&existing_label).is_none() {
-        spawn_child_webview(app, tab_id, &existing_label, parsed, bounds)?;
+        spawn_child_webview(
+            app,
+            tab_id,
+            &existing_label,
+            parsed,
+            bounds,
+            is_private,
+            zoom_level,
+            is_muted,
+        )?;
     } else if let Some(wv) = app.get_webview(&existing_label) {
         wv.navigate(parsed)
             .map_err(|e| format!("Navigation failed: {e}"))?;
@@ -555,6 +667,21 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
         };
         let removed = guard.tabs.remove(pos);
 
+        if !removed.is_private && removed.url != NEWTAB_URL {
+            guard.recently_closed.insert(
+                0,
+                ClosedTabEntry {
+                    title: removed.title.clone(),
+                    url: removed.url.clone(),
+                    is_private: removed.is_private,
+                    closed_at: now_millis(),
+                },
+            );
+            if guard.recently_closed.len() > MAX_CLOSED_TABS {
+                guard.recently_closed.truncate(MAX_CLOSED_TABS);
+            }
+        }
+
         if guard.active_tab_id.as_deref() == Some(tab_id) {
             if guard.tabs.is_empty() {
                 guard.active_tab_id = None;
@@ -571,11 +698,106 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     }
 
     if need_fallback {
-        let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()));
+        let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()), false);
         return Ok(());
     }
 
     sync_webview_visibility(app);
+    emit_tabs_changed(app);
+    Ok(())
+}
+
+pub fn restore_closed_tab_impl(app: &AppHandle) -> Result<Option<TabMeta>, String> {
+    let next = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if guard.recently_closed.is_empty() {
+            None
+        } else {
+            Some(guard.recently_closed.remove(0))
+        }
+    };
+
+    let Some(entry) = next else {
+        return Ok(None);
+    };
+    let tab = create_tab_impl(app, Some(entry.url), entry.is_private)?;
+    Ok(Some(tab))
+}
+
+pub fn toggle_pin_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.is_pinned = !tab.is_pinned;
+        }
+        // Keep pinned tabs neatly ordered before unpinned tabs
+        guard.tabs.sort_by_key(|t| !t.is_pinned);
+    }
+    emit_tabs_changed(app);
+    Ok(())
+}
+
+pub fn toggle_mute_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+    let target = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.is_muted = !tab.is_muted;
+            Some((tab.webview_label.clone(), tab.is_muted, tab.is_internal))
+        } else {
+            None
+        }
+    };
+
+    if let Some((label, muted, is_internal)) = target {
+        if !is_internal {
+            if let Some(wv) = app.get_webview(&label) {
+                set_webview_muted(&wv, muted);
+            }
+        }
+    }
+    emit_tabs_changed(app);
+    Ok(())
+}
+
+pub fn set_tab_zoom_impl(app: &AppHandle, tab_id: &str, zoom_level: f64) -> Result<(), String> {
+    let clamped = zoom_level.clamp(0.5, 2.0);
+    let target = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.zoom_level = clamped;
+            Some((tab.webview_label.clone(), tab.is_internal))
+        } else {
+            None
+        }
+    };
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some((label, is_internal)) = target {
+        if !is_internal {
+            if let Some(wv) = app.get_webview(&label) {
+                let _ = wv.set_zoom(clamped);
+            }
+        }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = target;
+
     emit_tabs_changed(app);
     Ok(())
 }

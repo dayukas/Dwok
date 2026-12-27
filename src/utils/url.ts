@@ -47,9 +47,27 @@ export function isDangerousScheme(raw: string): boolean {
   return BLOCKED_SCHEMES.some((scheme) => lower.startsWith(scheme));
 }
 
+export function maybeUpgradeHttps(rawUrl: string, enabled: boolean): string {
+  if (!enabled || !rawUrl.startsWith('http://')) {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.')) {
+      return rawUrl;
+    }
+    parsed.protocol = 'https:';
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function resolveOmniboxInput(
   raw: string,
-  searchEngine: SearchEngineId
+  searchEngine: SearchEngineId,
+  httpsUpgrade: boolean = false
 ): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === NEWTAB_URL) {
@@ -65,7 +83,7 @@ export function resolveOmniboxInput(
     try {
       const parsed = new URL(trimmed);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed.toString();
+        return maybeUpgradeHttps(parsed.toString(), httpsUpgrade);
       }
       return NEWTAB_URL;
     } catch {
@@ -114,6 +132,15 @@ export function getDisplayHost(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
     return parsed.hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function getOriginKey(rawUrl: string): string {
+  if (!rawUrl || rawUrl === NEWTAB_URL) return 'diynosk://newtab';
+  try {
+    return new URL(rawUrl).origin;
   } catch {
     return rawUrl;
   }

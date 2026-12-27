@@ -2,6 +2,30 @@ use serde::{Deserialize, Serialize};
 
 pub const NEWTAB_URL: &str = "diynosk://newtab";
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+fn default_fingerprint_mode() -> String {
+    "standard".to_string()
+}
+
+fn default_profile() -> String {
+    "Default".to_string()
+}
+
+fn default_theme() -> String {
+    "chrome-dark".to_string()
+}
+
+fn default_tab_layout() -> String {
+    "topbar".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabMeta {
@@ -13,6 +37,43 @@ pub struct TabMeta {
     pub is_loading: bool,
     pub is_internal: bool,
     pub blocked_count: u32,
+    #[serde(default)]
+    pub is_pinned: bool,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
+    pub is_private: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom_level: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedTabEntry {
+    pub title: String,
+    pub url: String,
+    pub is_private: bool,
+    pub closed_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedRequestLog {
+    pub id: String,
+    pub tab_id: String,
+    pub domain: String,
+    pub resource_type: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitePermissionRule {
+    pub origin: String,
+    pub camera: String,
+    pub microphone: String,
+    pub location: String,
+    pub notifications: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,24 +118,41 @@ pub struct DownloadItem {
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSettings {
     pub search_engine: String,
+    #[serde(default = "default_theme")]
     pub theme: String,
     pub accent_color: String,
+    #[serde(default = "default_tab_layout")]
     pub tab_layout: String,
     pub homepage: String,
     pub adblock_enabled: bool,
     pub custom_blocked_domains: Vec<String>,
+    #[serde(default = "default_true")]
+    pub bookmarks_bar_visible: bool,
+    #[serde(default = "default_fingerprint_mode")]
+    pub fingerprint_protection: String,
+    #[serde(default = "default_true")]
+    pub https_upgrade: bool,
+    #[serde(default)]
+    pub block_scripts: bool,
+    #[serde(default = "default_profile")]
+    pub active_profile: String,
 }
 
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
             search_engine: "duckduckgo".to_string(),
-            theme: "obsidian".to_string(),
+            theme: default_theme(),
             accent_color: "#D9531E".to_string(),
-            tab_layout: "sidebar".to_string(),
+            tab_layout: default_tab_layout(),
             homepage: NEWTAB_URL.to_string(),
             adblock_enabled: true,
             custom_blocked_domains: Vec::new(),
+            bookmarks_bar_visible: true,
+            fingerprint_protection: default_fingerprint_mode(),
+            https_upgrade: true,
+            block_scripts: false,
+            active_profile: default_profile(),
         }
     }
 }
@@ -87,6 +165,8 @@ pub struct BrowserStore {
     pub pinned_sites: Vec<PinnedSite>,
     pub settings: BrowserSettings,
     pub total_blocked: u64,
+    #[serde(default)]
+    pub site_permissions: Vec<SitePermissionRule>,
 }
 
 impl Default for BrowserStore {
@@ -104,6 +184,12 @@ impl Default for BrowserStore {
                     title: "Tauri v2 Docs".to_string(),
                     url: "https://v2.tauri.app/".to_string(),
                     created_at: 1735200001000,
+                },
+                Bookmark {
+                    id: "bm-mdn".to_string(),
+                    title: "MDN Web Docs".to_string(),
+                    url: "https://developer.mozilla.org/".to_string(),
+                    created_at: 1735200002000,
                 },
             ],
             history: Vec::new(),
@@ -147,6 +233,7 @@ impl Default for BrowserStore {
             ],
             settings: BrowserSettings::default(),
             total_blocked: 0,
+            site_permissions: Vec::new(),
         }
     }
 }
@@ -163,10 +250,10 @@ pub struct ContentBounds {
 impl Default for ContentBounds {
     fn default() -> Self {
         Self {
-            x: 236.0,
-            y: 84.0,
-            width: 1044.0,
-            height: 716.0,
+            x: 0.0,
+            y: 120.0,
+            width: 1280.0,
+            height: 680.0,
         }
     }
 }
@@ -188,6 +275,8 @@ pub struct BootstrapPayload {
     pub active_tab_id: Option<String>,
     pub store: BrowserStore,
     pub downloads: Vec<DownloadItem>,
+    pub recently_closed: Vec<ClosedTabEntry>,
+    pub blocked_logs: Vec<BlockedRequestLog>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,6 +284,7 @@ pub struct BootstrapPayload {
 pub struct TabsChangedEvent {
     pub tabs: Vec<TabMeta>,
     pub active_tab_id: Option<String>,
+    pub recently_closed: Vec<ClosedTabEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -203,6 +293,7 @@ pub struct BlockedEvent {
     pub tab_id: String,
     pub domain: String,
     pub total_blocked: u64,
+    pub log: BlockedRequestLog,
 }
 
 #[derive(Debug, Clone, Serialize)]

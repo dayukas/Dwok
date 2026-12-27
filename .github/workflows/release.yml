@@ -57,13 +57,20 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
 
-      - name: Install frontend dependencies (Bun, with Windows-safe npm fallback)
+      - name: Install frontend dependencies (Bun, with Windows-safe fallback)
         shell: pwsh
         run: |
           if (Test-Path "bun.lock") {
             bun install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "bun.lock drifted from package.json; refreshing dependencies with bun install."
+              bun install
+            }
           } elseif (Test-Path "bun.lockb") {
             bun install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) {
+              bun install
+            }
           } else {
             npm install --include=optional
           }

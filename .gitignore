@@ -1,8 +1,16 @@
 node_modules/
 build/
 dist/
+dist-ssr/
 coverage/
+*.local
 .DS_Store
 *.log
 .env*
 !.env.example
+.playwright-cli
+# Never commit Tauri signing private keys
+*.key
+!*.key.pub
+src-tauri/target
+src-tauri/gen/schemas

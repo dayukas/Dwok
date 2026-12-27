@@ -1,9 +1,18 @@
 export const NEWTAB_URL = 'diynosk://newtab';
 
 export type SearchEngineId = 'duckduckgo' | 'google' | 'brave' | 'kagi';
-export type BrowserTheme = 'obsidian' | 'pure-black';
-export type TabLayoutMode = 'sidebar' | 'topbar';
-export type DrawerTab = 'bookmarks' | 'history' | 'downloads' | 'settings' | null;
+export type BrowserTheme = 'chrome-dark' | 'obsidian' | 'pure-black' | 'light';
+export type TabLayoutMode = 'topbar' | 'sidebar';
+export type FingerprintMode = 'off' | 'standard' | 'strict';
+export type PermissionDecision = 'deny' | 'ask' | 'allow';
+export type DrawerTab =
+  | 'bookmarks'
+  | 'history'
+  | 'downloads'
+  | 'devtools'
+  | 'shortcuts'
+  | 'settings'
+  | null;
 
 export interface TabMeta {
   id: string;
@@ -14,6 +23,33 @@ export interface TabMeta {
   isLoading: boolean;
   isInternal: boolean;
   blockedCount: number;
+  isPinned: boolean;
+  isMuted: boolean;
+  isPrivate: boolean;
+  zoomLevel: number;
+}
+
+export interface ClosedTabEntry {
+  title: string;
+  url: string;
+  isPrivate: boolean;
+  closedAt: number;
+}
+
+export interface BlockedRequestLog {
+  id: string;
+  tabId: string;
+  domain: string;
+  resourceType: string;
+  timestamp: number;
+}
+
+export interface SitePermissionRule {
+  origin: string;
+  camera: PermissionDecision;
+  microphone: PermissionDecision;
+  location: PermissionDecision;
+  notifications: PermissionDecision;
 }
 
 export interface Bookmark {
@@ -54,6 +90,11 @@ export interface BrowserSettings {
   homepage: string;
   adblockEnabled: boolean;
   customBlockedDomains: string[];
+  bookmarksBarVisible: boolean;
+  fingerprintProtection: FingerprintMode;
+  httpsUpgrade: boolean;
+  blockScripts: boolean;
+  activeProfile: string;
 }
 
 export interface BrowserStore {
@@ -62,6 +103,7 @@ export interface BrowserStore {
   pinnedSites: PinnedSite[];
   settings: BrowserSettings;
   totalBlocked: number;
+  sitePermissions: SitePermissionRule[];
 }
 
 export interface ContentBounds {
@@ -80,12 +122,22 @@ export interface ButtonRect {
 
 export type ShortcutAction =
   | 'new-tab'
+  | 'new-private-tab'
+  | 'restore-tab'
   | 'close-tab'
   | 'focus-omnibox'
   | 'reload'
   | 'toggle-sidebar'
+  | 'toggle-bookmarks-bar'
   | 'toggle-history'
   | 'toggle-bookmark'
+  | 'tab-search'
+  | 'find-in-page'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-reset'
+  | 'toggle-split'
+  | 'toggle-devtools'
   | 'next-tab'
   | 'prev-tab';
 
@@ -95,6 +147,8 @@ export interface BootstrapPayload {
   activeTabId: string | null;
   store: BrowserStore;
   downloads: DownloadItem[];
+  recentlyClosed: ClosedTabEntry[];
+  blockedLogs: BlockedRequestLog[];
 }
 
 export interface UpdateCheckState {

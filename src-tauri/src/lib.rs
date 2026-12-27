@@ -71,7 +71,7 @@ pub fn run() {
                 });
 
                 // Open the initial New Tab cleanly inside the shell.
-                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()));
+                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()), false);
             });
 
             Ok(())
@@ -80,12 +80,18 @@ pub fn run() {
             commands::get_bootstrap_state,
             commands::create_tab,
             commands::close_tab,
+            commands::restore_closed_tab,
             commands::switch_tab,
+            commands::toggle_pin_tab,
+            commands::toggle_mute_tab,
+            commands::set_tab_zoom,
             commands::navigate_tab,
             commands::tab_go_back,
             commands::tab_go_forward,
             commands::tab_reload,
             commands::tab_go_home,
+            commands::find_in_page,
+            commands::apply_reader_mode,
             commands::sync_content_bounds,
             commands::sync_maximize_button_rect,
             commands::set_overlay_open,
@@ -93,6 +99,8 @@ pub fn run() {
             commands::remove_bookmark,
             commands::delete_history_entry,
             commands::clear_history,
+            commands::clear_browsing_data,
+            commands::update_site_permission,
             commands::save_pinned_site,
             commands::remove_pinned_site,
             commands::update_settings,

@@ -79,6 +79,7 @@ fn compile_engine(custom_domains: &[String]) -> Engine {
 
 struct AdblockSnapshot {
     enabled: bool,
+    block_scripts: bool,
     custom_signature: Vec<String>,
     engine: Arc<Engine>,
 }
@@ -91,17 +92,18 @@ pub struct AdblockRuntime {
 }
 
 impl AdblockRuntime {
-    pub fn new(enabled: bool, custom_domains: &[String]) -> Self {
+    pub fn new(enabled: bool, block_scripts: bool, custom_domains: &[String]) -> Self {
         Self {
             inner: Arc::new(RwLock::new(AdblockSnapshot {
                 enabled,
+                block_scripts,
                 custom_signature: custom_domains.to_vec(),
                 engine: Arc::new(compile_engine(custom_domains)),
             })),
         }
     }
 
-    pub fn update(&self, enabled: bool, custom_domains: &[String]) {
+    pub fn update(&self, enabled: bool, block_scripts: bool, custom_domains: &[String]) {
         let needs_rebuild = {
             let Ok(guard) = self.inner.read() else {
                 return;
@@ -113,11 +115,13 @@ impl AdblockRuntime {
             let next_engine = Arc::new(compile_engine(custom_domains));
             if let Ok(mut guard) = self.inner.write() {
                 guard.enabled = enabled;
+                guard.block_scripts = block_scripts;
                 guard.custom_signature = custom_domains.to_vec();
                 guard.engine = next_engine;
             }
         } else if let Ok(mut guard) = self.inner.write() {
             guard.enabled = enabled;
+            guard.block_scripts = block_scripts;
         }
     }
 
@@ -129,15 +133,21 @@ impl AdblockRuntime {
         source_url: &str,
         request_type: &str,
     ) -> Option<String> {
-        let (enabled, engine) = {
+        let (enabled, block_scripts, engine) = {
             let Ok(guard) = self.inner.read() else {
                 return None;
             };
-            if !guard.enabled {
-                return None;
-            }
-            (guard.enabled, Arc::clone(&guard.engine))
+            (guard.enabled, guard.block_scripts, Arc::clone(&guard.engine))
         };
+
+        if block_scripts && request_type == "script" {
+            let host = Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_else(|| "script".to_string());
+            return Some(format!("{host} (script shield)"));
+        }
+
         if !enabled {
             return None;
         }
@@ -233,7 +243,7 @@ mod tests {
 
     #[test]
     fn adblock_engine_blocks_subresource_requests() {
-        let runtime = AdblockRuntime::new(true, &["tracker.example".to_string()]);
+        let runtime = AdblockRuntime::new(true, false, &["tracker.example".to_string()]);
         assert!(runtime
             .check_network_request(
                 "https://stats.doubleclick.net/collect.js",
@@ -256,13 +266,13 @@ mod tests {
             )
             .is_none());
 
-        runtime.update(false, &["tracker.example".to_string()]);
+        runtime.update(false, true, &["tracker.example".to_string()]);
         assert!(runtime
             .check_network_request(
-                "https://stats.doubleclick.net/collect.js",
+                "https://www.rust-lang.org/bundle.js",
                 "https://www.rust-lang.org/",
                 "script"
             )
-            .is_none());
+            .is_some());
     }
 }

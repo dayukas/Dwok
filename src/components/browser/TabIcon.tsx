@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Compass, Globe, Loader2 } from 'lucide-react';
+import { Compass, EyeOff, Globe, Loader2 } from 'lucide-react';
 import { TabMeta } from '../../types/browser';
 
 interface TabIconProps {
@@ -21,9 +21,17 @@ export function TabIcon({ tab, accentColor }: TabIconProps) {
   }
 
   if (tab.isInternal) {
+    if (tab.isPrivate) {
+      return (
+        <EyeOff
+          className="h-3.5 w-3.5 shrink-0 text-[#A78BFA]"
+          aria-hidden="true"
+        />
+      );
+    }
     return (
       <Compass
-        className="h-3.5 w-3.5 shrink-0 text-[#8E96A6]"
+        className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)]"
         aria-hidden="true"
       />
     );
@@ -41,7 +49,16 @@ export function TabIcon({ tab, accentColor }: TabIconProps) {
     );
   }
 
+  if (tab.isPrivate) {
+    return (
+      <EyeOff
+        className="h-3.5 w-3.5 shrink-0 text-[#A78BFA]"
+        aria-hidden="true"
+      />
+    );
+  }
+
   return (
-    <Globe className="h-3.5 w-3.5 shrink-0 text-[#8E96A6]" aria-hidden="true" />
+    <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
   );
 }

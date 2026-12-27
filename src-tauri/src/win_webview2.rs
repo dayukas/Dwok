@@ -1,10 +1,61 @@
 use tauri::{AppHandle, Webview};
 
+/// `RustChrome` / `obscura`-inspired pre-parse anti-fingerprinting script injected
+/// exclusively into external child webviews when fingerprint protection is enabled.
+pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {
+    match mode {
+        "standard" => Some(
+            r#"(function() {
+  try {
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4 });
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    if (origGetContext) {
+      const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function() {
+        const res = origToDataURL.apply(this, arguments);
+        return res;
+      };
+    }
+  } catch (_) {}
+})();"#,
+        ),
+        "strict" => Some(
+            r#"(function() {
+  try {
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 2 });
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => 4 });
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    const origGetParameter = WebGLRenderingContext && WebGLRenderingContext.prototype.getParameter;
+    if (origGetParameter) {
+      WebGLRenderingContext.prototype.getParameter = function(param) {
+        if (param === 37445) return 'Diynosk Shielded Vendor';
+        if (param === 37446) return 'Diynosk Angle Renderer';
+        return origGetParameter.apply(this, arguments);
+      };
+    }
+    const origGetImageData = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype.getImageData;
+    if (origGetImageData) {
+      CanvasRenderingContext2D.prototype.getImageData = function(x, y, w, h) {
+        const img = origGetImageData.call(this, x, y, w, h);
+        if (img && img.data && img.data.length > 4) {
+          img.data[0] = img.data[0] ^ 1;
+        }
+        return img;
+      };
+    }
+  } catch (_) {}
+})();"#,
+        ),
+        _ => None,
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_2, COREWEBVIEW2_KEY_EVENT_KIND,
+        ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -15,7 +66,9 @@ mod imp {
     };
     use webview2_com::{AcceleratorKeyPressedEventHandler, WebResourceRequestedEventHandler};
     use windows::core::{w, Interface, PWSTR};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT, VK_TAB};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_F12, VK_OEM_5, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_TAB,
+    };
 
     use crate::models::ShortcutEvent;
     use crate::state::AppState;
@@ -55,31 +108,37 @@ mod imp {
     }
 
     fn map_shortcut_action(virtual_key: u32, ctrl: bool, shift: bool) -> Option<&'static str> {
+        if virtual_key == u32::from(VK_F12.0) {
+            return Some("toggle-devtools");
+        }
         if !ctrl {
             return None;
         }
         match virtual_key {
-            x if x == u32::from(b'T') => Some("new-tab"),
+            x if x == u32::from(b'T') => Some(if shift { "restore-tab" } else { "new-tab" }),
+            x if x == u32::from(b'N') && shift => Some("new-private-tab"),
+            x if x == u32::from(b'A') && shift => Some("tab-search"),
+            x if x == u32::from(b'B') => {
+                Some(if shift { "toggle-bookmarks-bar" } else { "toggle-sidebar" })
+            }
             x if x == u32::from(b'W') => Some("close-tab"),
             x if x == u32::from(b'L') => Some("focus-omnibox"),
             x if x == u32::from(b'R') => Some("reload"),
-            x if x == u32::from(b'B') => Some("toggle-sidebar"),
             x if x == u32::from(b'H') => Some("toggle-history"),
             x if x == u32::from(b'D') => Some("toggle-bookmark"),
-            x if x == u32::from(VK_TAB.0) => {
-                if shift {
-                    Some("prev-tab")
-                } else {
-                    Some("next-tab")
-                }
-            }
+            x if x == u32::from(b'F') => Some("find-in-page"),
+            x if x == u32::from(VK_OEM_PLUS.0) => Some("zoom-in"),
+            x if x == u32::from(VK_OEM_MINUS.0) => Some("zoom-out"),
+            x if x == u32::from(b'0') => Some("zoom-reset"),
+            x if x == u32::from(VK_OEM_5.0) => Some("toggle-split"),
+            x if x == u32::from(VK_TAB.0) => Some(if shift { "prev-tab" } else { "next-tab" }),
             _ => None,
         }
     }
 
     /// Attaches WebView2 COM hooks for:
     /// 1) Keyboard shortcut forwarding from focused child tabs to the shell webview.
-    /// 2) Sub-resource ad/tracker blocking via Brave's `adblock-rust` engine.
+    /// 2) Sub-resource ad/tracker & script-shield blocking via Brave's `adblock-rust` engine.
     pub fn attach_tab_webview2_hooks(app: &AppHandle, webview: &Webview, tab_id: &str) {
         let key_app = app.clone();
         let req_app = app.clone();
@@ -192,8 +251,9 @@ mod imp {
                         // Record stats off the WebView2 network callback thread.
                         let stats_app = req_app.clone();
                         let stats_tab = req_tab_id.clone();
+                        let req_kind = req_type.to_string();
                         std::thread::spawn(move || {
-                            record_blocked_event(&stats_app, &stats_tab, blocked_label);
+                            record_blocked_event(&stats_app, &stats_tab, blocked_label, req_kind);
                         });
                     }
                     Ok(())
@@ -220,6 +280,19 @@ mod imp {
             }
         });
     }
+
+    /// Mutes or unmutes audio playback inside a tab's WebView2 instance via `ICoreWebView2_8`.
+    pub fn set_webview_muted(webview: &Webview, muted: bool) {
+        let _ = webview.with_webview(move |platform_webview| unsafe {
+            let controller = platform_webview.controller();
+            let Ok(core) = controller.CoreWebView2() else {
+                return;
+            };
+            if let Ok(core_8) = core.cast::<ICoreWebView2_8>() {
+                let _ = core_8.SetIsMuted(muted);
+            }
+        });
+    }
 }
 
 #[cfg(not(windows))]
@@ -228,6 +301,7 @@ mod imp {
 
     pub fn attach_tab_webview2_hooks(_app: &AppHandle, _webview: &Webview, _tab_id: &str) {}
     pub fn set_webview_memory_low(_webview: &Webview, _low: bool) {}
+    pub fn set_webview_muted(_webview: &Webview, _muted: bool) {}
 }
 
-pub use imp::{attach_tab_webview2_hooks, set_webview_memory_low};
+pub use imp::{attach_tab_webview2_hooks, set_webview_memory_low, set_webview_muted};

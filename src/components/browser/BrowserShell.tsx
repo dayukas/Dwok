@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BlockedRequestLog,
   BrowserSettings,
   BrowserStore,
   ButtonRect,
+  ClosedTabEntry,
   ContentBounds,
   DownloadItem,
   DrawerTab,
   NEWTAB_URL,
   ShortcutAction,
+  SitePermissionRule,
   TabMeta,
   UpdateCheckState,
 } from '../../types/browser';
@@ -20,9 +23,12 @@ import {
 import { getBlockedDomainForUrl } from '../../utils/adblock';
 import {
   APP_VERSION,
+  clampZoom,
+  countFindMatches,
   createDefaultStore,
   cycleTabId,
   getPreviewPageContent,
+  stepZoom,
   WEB_PREVIEW_STORAGE_KEY,
 } from '../../utils/browserState';
 import {
@@ -31,7 +37,10 @@ import {
   resolveOmniboxInput,
 } from '../../utils/url';
 import { BrowserDrawer } from './BrowserDrawer';
-import { OmniboxBar } from './OmniboxBar';
+import { FindInPageBar } from './FindInPageBar';
+import { OmniboxBar, ActivePopover } from './OmniboxBar';
+import { OmniboxPopovers } from './OmniboxPopovers';
+import { TabSearchModal } from './TabSearchModal';
 import { TabSidebar } from './TabSidebar';
 import { WebContentView } from './WebContentView';
 import { WindowChrome } from './WindowChrome';
@@ -61,30 +70,38 @@ function loadPreviewStore(): BrowserStore {
         typeof parsed.totalBlocked === 'number'
           ? parsed.totalBlocked
           : defaults.totalBlocked,
+      sitePermissions: Array.isArray(parsed.sitePermissions)
+        ? parsed.sitePermissions
+        : defaults.sitePermissions,
     };
   } catch {
     return createDefaultStore();
   }
 }
 
-function createPreviewTab(url: string = NEWTAB_URL): TabMeta {
+function createPreviewTab(url: string = NEWTAB_URL, isPrivate = false): TabMeta {
   const id = `tab-${Math.random().toString(36).slice(2, 10)}`;
   const isInternal = url === NEWTAB_URL;
   return {
     id,
     webviewLabel: id,
-    title: isInternal ? 'New Tab' : getDisplayHost(url),
+    title: isInternal ? (isPrivate ? 'Private Tab' : 'New Tab') : getDisplayHost(url),
     url,
     favicon: null,
     isLoading: false,
     isInternal,
     blockedCount: 0,
+    isPinned: false,
+    isMuted: false,
+    isPrivate,
+    zoomLevel: 1,
   };
 }
 
 export function BrowserShell() {
   const isDesktop = useMemo(() => isTauriRuntime(), []);
   const omniboxRef = useRef<HTMLInputElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
 
   const [version, setVersion] = useState(APP_VERSION);
   const [store, setStore] = useState<BrowserStore>(() =>
@@ -94,8 +111,16 @@ export function BrowserShell() {
     isDesktop ? [] : [createPreviewTab(NEWTAB_URL)]
   );
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [splitTabId, setSplitTabId] = useState<string | null>(null);
+  const [recentlyClosed, setRecentlyClosed] = useState<ClosedTabEntry[]>([]);
+  const [blockedLogs, setBlockedLogs] = useState<BlockedRequestLog[]>([]);
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [drawer, setDrawer] = useState<DrawerTab>(null);
+  const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const [tabSearchOpen, setTabSearchOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [readerMode, setReaderMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [addressValue, setAddressValue] = useState('');
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
@@ -122,9 +147,10 @@ export function BrowserShell() {
     }
   }, [isDesktop, store]);
 
-  // Sync theme and accent color CSS custom properties on document root
+  // Sync theme (`chrome-dark` | `obsidian` | `pure-black` | `light`) and accent CSS vars
   useEffect(() => {
     document.documentElement.dataset.theme = store.settings.theme;
+    document.documentElement.classList.toggle('dark', store.settings.theme !== 'light');
     document.documentElement.style.setProperty(
       '--diynosk-accent',
       store.settings.accentColor
@@ -146,20 +172,28 @@ export function BrowserShell() {
         setTabs(data.tabs);
         setActiveTabId(data.activeTabId);
         setDownloads(data.downloads);
+        setRecentlyClosed(data.recentlyClosed ?? []);
+        setBlockedLogs(data.blockedLogs ?? []);
       })
-      .catch(() => {
-        // Leave default state if bridge failed during hot reload
-      });
+      .catch(() => {});
 
     Promise.all([
-      desktopBridge.subscribeTabs(({ tabs: nextTabs, activeTabId: nextActive }) => {
-        setTabs(nextTabs);
-        setActiveTabId(nextActive);
-      }),
+      desktopBridge.subscribeTabs(
+        ({ tabs: nextTabs, activeTabId: nextActive, recentlyClosed: nextClosed }) => {
+          setTabs(nextTabs);
+          setActiveTabId(nextActive);
+          if (Array.isArray(nextClosed)) {
+            setRecentlyClosed(nextClosed);
+          }
+        }
+      ),
       desktopBridge.subscribeDownloads((items) => setDownloads(items)),
-      desktopBridge.subscribeBlocked(({ domain, totalBlocked }) => {
+      desktopBridge.subscribeBlocked(({ domain, totalBlocked, log }) => {
         setStore((prev) => ({ ...prev, totalBlocked }));
-        setNotice(`Blocked tracker: ${domain}`);
+        if (log) {
+          setBlockedLogs((prev) => [log, ...prev].slice(0, 150));
+        }
+        setNotice(`Shields blocked tracker: ${domain}`);
       }),
       desktopBridge.subscribeMaxButtonHover((hovered) => {
         setMaxButtonHovered(hovered);
@@ -178,11 +212,13 @@ export function BrowserShell() {
     };
   }, [isDesktop]);
 
-  // Hide native child WebView2 whenever a React overlay drawer is open
+  // Critical HWND airspace rule: hide native WebView2 child whenever ANY React overlay opens
   useEffect(() => {
     if (!isDesktop) return;
-    desktopBridge.setOverlayOpen(drawer !== null).catch(() => {});
-  }, [isDesktop, drawer]);
+    const overlayActive =
+      drawer !== null || activePopover !== null || tabSearchOpen || findOpen;
+    desktopBridge.setOverlayOpen(overlayActive).catch(() => {});
+  }, [isDesktop, drawer, activePopover, tabSearchOpen, findOpen]);
 
   // Auto-dismiss quiet status toast
   useEffect(() => {
@@ -196,6 +232,11 @@ export function BrowserShell() {
     [tabs, activeTabId]
   );
 
+  const splitTab = useMemo(
+    () => (splitTabId ? tabs.find((t) => t.id === splitTabId) ?? null : null),
+    [tabs, splitTabId]
+  );
+
   // Sync omnibox text when switching active tab or URL updates
   useEffect(() => {
     setAddressValue(formatOmniboxDisplay(activeTab?.url ?? NEWTAB_URL));
@@ -206,6 +247,19 @@ export function BrowserShell() {
     [activeTab, store.bookmarks]
   );
 
+  const findMatchCount = useMemo(() => {
+    if (!findOpen || !findQuery.trim() || !activeTab || activeTab.isInternal || isDesktop) {
+      return 0;
+    }
+    const page = getPreviewPageContent(activeTab.url);
+    const fullText = [
+      page.title,
+      page.subtitle,
+      ...page.sections.flatMap((s) => [s.heading, s.body]),
+    ].join(' ');
+    return countFindMatches(fullText, findQuery);
+  }, [findOpen, findQuery, activeTab, isDesktop]);
+
   const previewStack = activeTab ? navStacks[activeTab.id] : undefined;
   const canGoBack = isDesktop
     ? Boolean(activeTab && !activeTab.isInternal)
@@ -214,55 +268,22 @@ export function BrowserShell() {
     ? Boolean(activeTab && !activeTab.isInternal)
     : Boolean(previewStack && previewStack.index < previewStack.entries.length - 1);
 
-  const handleNewTab = useCallback(() => {
-    if (isDesktop) {
-      desktopBridge.createTab(NEWTAB_URL).catch(() => {});
-      return;
-    }
-    const created = createPreviewTab(NEWTAB_URL);
-    setTabs((prev) => [...prev, created]);
-    setActiveTabId(created.id);
-    setNavStacks((prev) => ({
-      ...prev,
-      [created.id]: { entries: [NEWTAB_URL], index: 0 },
-    }));
-    setDrawer(null);
-    window.setTimeout(() => omniboxRef.current?.focus(), 0);
-  }, [isDesktop]);
-
-  const handleCloseTab = useCallback(
-    (tabId: string) => {
+  const handleNewTab = useCallback(
+    (isPrivate = false) => {
       if (isDesktop) {
-        desktopBridge.closeTab(tabId).catch(() => {});
+        desktopBridge.createTab(NEWTAB_URL, isPrivate).catch(() => {});
         return;
       }
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === tabId);
-        if (idx === -1) return prev;
-        const next = prev.filter((t) => t.id !== tabId);
-        if (next.length === 0) {
-          const fallback = createPreviewTab(NEWTAB_URL);
-          setActiveTabId(fallback.id);
-          setNavStacks({ [fallback.id]: { entries: [NEWTAB_URL], index: 0 } });
-          return [fallback];
-        }
-        if (tabId === activeTabId) {
-          const target = next[Math.min(idx, next.length - 1)];
-          setActiveTabId(target.id);
-        }
-        return next;
-      });
-    },
-    [isDesktop, activeTabId]
-  );
-
-  const handleSelectTab = useCallback(
-    (tabId: string) => {
-      if (isDesktop) {
-        desktopBridge.switchTab(tabId).catch(() => {});
-        return;
-      }
-      setActiveTabId(tabId);
+      const created = createPreviewTab(NEWTAB_URL, isPrivate);
+      setTabs((prev) => [...prev, created]);
+      setActiveTabId(created.id);
+      setNavStacks((prev) => ({
+        ...prev,
+        [created.id]: { entries: [NEWTAB_URL], index: 0 },
+      }));
+      setDrawer(null);
+      setActivePopover(null);
+      window.setTimeout(() => omniboxRef.current?.focus(), 0);
     },
     [isDesktop]
   );
@@ -277,7 +298,14 @@ export function BrowserShell() {
         return;
       }
 
-      const resolved = resolveOmniboxInput(rawInput, store.settings.searchEngine);
+      const targetTab = tabs.find((t) => t.id === tabId);
+      const isPrivate = Boolean(targetTab?.isPrivate);
+
+      const resolved = resolveOmniboxInput(
+        rawInput,
+        store.settings.searchEngine,
+        store.settings.httpsUpgrade
+      );
       const blocked = getBlockedDomainForUrl(
         resolved,
         store.settings.adblockEnabled,
@@ -285,13 +313,25 @@ export function BrowserShell() {
       );
 
       if (blocked) {
+        const blk: BlockedRequestLog = {
+          id: `blk-${Date.now()}`,
+          tabId,
+          domain: blocked,
+          resourceType: 'document',
+          timestamp: Date.now(),
+        };
+        setBlockedLogs((prev) => [blk, ...prev].slice(0, 150));
         setStore((prev) => ({ ...prev, totalBlocked: prev.totalBlocked + 1 }));
-        setNotice(`Blocked navigation to ${blocked}`);
+        setNotice(`Shields blocked navigation to ${blocked}`);
         return;
       }
 
       const isInternal = resolved === NEWTAB_URL;
-      const title = isInternal ? 'New Tab' : getDisplayHost(resolved);
+      const title = isInternal
+        ? isPrivate
+          ? 'Private Tab'
+          : 'New Tab'
+        : getDisplayHost(resolved);
 
       setTabs((prev) =>
         prev.map((tab) =>
@@ -312,23 +352,37 @@ export function BrowserShell() {
           };
         });
 
+        const trackers = store.settings.adblockEnabled
+          ? getPreviewPageContent(resolved).trackersBlocked
+          : [];
+
+        if (trackers.length > 0) {
+          const newLogs: BlockedRequestLog[] = trackers.map((domain, idx) => ({
+            id: `blk-${Date.now()}-${idx}`,
+            tabId,
+            domain,
+            resourceType: 'script',
+            timestamp: Date.now(),
+          }));
+          setBlockedLogs((prev) => [...newLogs, ...prev].slice(0, 150));
+        }
+
         setStore((prev) => {
-          const nextHistory = [
-            {
-              id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              title,
-              url: resolved,
-              visitedAt: Date.now(),
-            },
-            ...prev.history.filter((h) => h.url !== resolved),
-          ].slice(0, 200);
-          const blockedDelta = prev.settings.adblockEnabled
-            ? getPreviewPageContent(resolved).trackersBlocked.length
-            : 0;
+          const nextHistory = isPrivate
+            ? prev.history
+            : [
+                {
+                  id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  title,
+                  url: resolved,
+                  visitedAt: Date.now(),
+                },
+                ...prev.history.filter((h) => h.url !== resolved),
+              ].slice(0, 200);
           return {
             ...prev,
             history: nextHistory,
-            totalBlocked: prev.totalBlocked + blockedDelta,
+            totalBlocked: prev.totalBlocked + trackers.length,
           };
         });
 
@@ -338,17 +392,166 @@ export function BrowserShell() {
               tab.id === tabId ? { ...tab, isLoading: false } : tab
             )
           );
-        }, 260);
+        }, 240);
       }
     },
     [
       activeTab?.id,
       isDesktop,
+      tabs,
       store.settings.searchEngine,
+      store.settings.httpsUpgrade,
       store.settings.adblockEnabled,
       store.settings.customBlockedDomains,
     ]
   );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (splitTabId === tabId) {
+        setSplitTabId(null);
+      }
+      if (isDesktop) {
+        desktopBridge.closeTab(tabId).catch(() => {});
+        return;
+      }
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === tabId);
+        if (idx === -1) return prev;
+        const removed = prev[idx];
+        if (!removed.isPrivate && !removed.isInternal) {
+          setRecentlyClosed((closed) =>
+            [
+              {
+                title: removed.title,
+                url: removed.url,
+                isPrivate: removed.isPrivate,
+                closedAt: Date.now(),
+              },
+              ...closed,
+            ].slice(0, 20)
+          );
+        }
+        const next = prev.filter((t) => t.id !== tabId);
+        if (next.length === 0) {
+          const fallback = createPreviewTab(NEWTAB_URL);
+          setActiveTabId(fallback.id);
+          setNavStacks({ [fallback.id]: { entries: [NEWTAB_URL], index: 0 } });
+          return [fallback];
+        }
+        if (tabId === activeTabId) {
+          const target = next[Math.min(idx, next.length - 1)];
+          setActiveTabId(target.id);
+        }
+        return next;
+      });
+    },
+    [isDesktop, activeTabId, splitTabId]
+  );
+
+  const handleRestoreClosedTab = useCallback(() => {
+    if (isDesktop) {
+      desktopBridge.restoreClosedTab().catch(() => {});
+      return;
+    }
+    if (recentlyClosed.length === 0) {
+      setNotice('No recently closed tabs');
+      return;
+    }
+    const [latest, ...rest] = recentlyClosed;
+    setRecentlyClosed(rest);
+    const reopened = createPreviewTab(latest.url, latest.isPrivate);
+    reopened.title = latest.title;
+    setTabs((prev) => [...prev, reopened]);
+    setActiveTabId(reopened.id);
+    setNavStacks((prev) => ({
+      ...prev,
+      [reopened.id]: { entries: [latest.url], index: 0 },
+    }));
+  }, [isDesktop, recentlyClosed]);
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      if (isDesktop) {
+        desktopBridge.switchTab(tabId).catch(() => {});
+        return;
+      }
+      setActiveTabId(tabId);
+    },
+    [isDesktop]
+  );
+
+  const handleTogglePinTab = useCallback(
+    (tabId: string) => {
+      if (isDesktop) {
+        desktopBridge.togglePinTab(tabId).catch(() => {});
+        return;
+      }
+      setTabs((prev) =>
+        prev.map((t) => (t.id === tabId ? { ...t, isPinned: !t.isPinned } : t))
+      );
+    },
+    [isDesktop]
+  );
+
+  const handleToggleMuteTab = useCallback(
+    (tabId: string) => {
+      if (isDesktop) {
+        desktopBridge.toggleMuteTab(tabId).catch(() => {});
+        return;
+      }
+      setTabs((prev) =>
+        prev.map((t) => (t.id === tabId ? { ...t, isMuted: !t.isMuted } : t))
+      );
+    },
+    [isDesktop]
+  );
+
+  const handleSetZoom = useCallback(
+    (nextZoom: number) => {
+      if (!activeTab) return;
+      const clamped = clampZoom(nextZoom);
+      if (isDesktop) {
+        desktopBridge.setTabZoom(activeTab.id, clamped).catch(() => {});
+        return;
+      }
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTab.id ? { ...t, zoomLevel: clamped } : t))
+      );
+    },
+    [activeTab, isDesktop]
+  );
+
+  const handleToggleSplit = useCallback(() => {
+    if (isDesktop) {
+      setNotice('Split View preview runs side-by-side in Web mode; desktop uses native multi-tab switching');
+      return;
+    }
+    if (splitTabId) {
+      setSplitTabId(null);
+      return;
+    }
+    const secondary = tabs.find((t) => t.id !== activeTab?.id);
+    if (secondary) {
+      setSplitTabId(secondary.id);
+    } else {
+      const created = createPreviewTab('https://v2.tauri.app/');
+      setTabs((prev) => [...prev, created]);
+      setNavStacks((prev) => ({
+        ...prev,
+        [created.id]: { entries: ['https://v2.tauri.app/'], index: 0 },
+      }));
+      setSplitTabId(created.id);
+    }
+  }, [activeTab?.id, isDesktop, splitTabId, tabs]);
+
+  const handleToggleReaderMode = useCallback(() => {
+    const next = !readerMode;
+    setReaderMode(next);
+    if (isDesktop && activeTab) {
+      desktopBridge.applyReaderMode(activeTab.id, next).catch(() => {});
+    }
+  }, [activeTab, isDesktop, readerMode]);
 
   const handleGoBack = useCallback(() => {
     if (!activeTab) return;
@@ -371,7 +574,7 @@ export function BrowserShell() {
           ? {
               ...t,
               url: nextUrl,
-              title: isInternal ? 'New Tab' : getDisplayHost(nextUrl),
+              title: isInternal ? (t.isPrivate ? 'Private Tab' : 'New Tab') : getDisplayHost(nextUrl),
               isInternal,
             }
           : t
@@ -400,7 +603,7 @@ export function BrowserShell() {
           ? {
               ...t,
               url: nextUrl,
-              title: isInternal ? 'New Tab' : getDisplayHost(nextUrl),
+              title: isInternal ? (t.isPrivate ? 'Private Tab' : 'New Tab') : getDisplayHost(nextUrl),
               isInternal,
             }
           : t
@@ -422,7 +625,7 @@ export function BrowserShell() {
       setTabs((prev) =>
         prev.map((t) => (t.id === activeTab.id ? { ...t, isLoading: false } : t))
       );
-    }, 280);
+    }, 240);
   }, [activeTab, isDesktop]);
 
   const handleGoHome = useCallback(() => {
@@ -479,6 +682,48 @@ export function BrowserShell() {
       }
     },
     [isDesktop, store.settings]
+  );
+
+  const handleUpdateSitePermission = useCallback(
+    (rule: SitePermissionRule) => {
+      if (isDesktop) {
+        desktopBridge.updateSitePermission(rule).then(setStore).catch(() => {});
+        return;
+      }
+      setStore((prev) => ({
+        ...prev,
+        sitePermissions: [
+          ...prev.sitePermissions.filter((r) => r.origin !== rule.origin),
+          rule,
+        ],
+      }));
+    },
+    [isDesktop]
+  );
+
+  const handleClearBrowsingData = useCallback(
+    (options: {
+      clearHistory: boolean;
+      clearDownloads: boolean;
+      clearPermissions: boolean;
+      clearClosedTabs: boolean;
+    }) => {
+      if (isDesktop) {
+        desktopBridge.clearBrowsingData(options).then(setStore).catch(() => {});
+        if (options.clearDownloads) setDownloads([]);
+        setNotice('Selected browsing data cleared');
+        return;
+      }
+      setStore((prev) => ({
+        ...prev,
+        history: options.clearHistory ? [] : prev.history,
+        sitePermissions: options.clearPermissions ? [] : prev.sitePermissions,
+      }));
+      if (options.clearDownloads) setDownloads([]);
+      if (options.clearClosedTabs) setRecentlyClosed([]);
+      setNotice('Selected browsing data cleared');
+    },
+    [isDesktop]
   );
 
   const handleAddPin = useCallback(
@@ -555,7 +800,13 @@ export function BrowserShell() {
     (action: ShortcutAction) => {
       switch (action) {
         case 'new-tab':
-          handleNewTab();
+          handleNewTab(false);
+          break;
+        case 'new-private-tab':
+          handleNewTab(true);
+          break;
+        case 'restore-tab':
+          handleRestoreClosedTab();
           break;
         case 'close-tab':
           if (activeTabId) handleCloseTab(activeTabId);
@@ -570,11 +821,38 @@ export function BrowserShell() {
         case 'toggle-sidebar':
           setSidebarOpen((prev) => !prev);
           break;
+        case 'toggle-bookmarks-bar':
+          handleUpdateSettings({
+            bookmarksBarVisible: !store.settings.bookmarksBarVisible,
+          });
+          break;
         case 'toggle-history':
           setDrawer((prev) => (prev === 'history' ? null : 'history'));
           break;
         case 'toggle-bookmark':
           handleToggleBookmark();
+          break;
+        case 'tab-search':
+          setTabSearchOpen((prev) => !prev);
+          break;
+        case 'find-in-page':
+          setFindOpen(true);
+          window.setTimeout(() => findInputRef.current?.focus(), 0);
+          break;
+        case 'zoom-in':
+          handleSetZoom(stepZoom(activeTab?.zoomLevel ?? 1, 1));
+          break;
+        case 'zoom-out':
+          handleSetZoom(stepZoom(activeTab?.zoomLevel ?? 1, -1));
+          break;
+        case 'zoom-reset':
+          handleSetZoom(1.0);
+          break;
+        case 'toggle-split':
+          handleToggleSplit();
+          break;
+        case 'toggle-devtools':
+          setDrawer((prev) => (prev === 'devtools' ? null : 'devtools'));
           break;
         case 'next-tab': {
           const nextId = cycleTabId(tabs, activeTabId, 1);
@@ -589,12 +867,18 @@ export function BrowserShell() {
       }
     },
     [
+      activeTab?.zoomLevel,
       activeTabId,
       handleCloseTab,
       handleNewTab,
       handleReload,
+      handleRestoreClosedTab,
       handleSelectTab,
+      handleSetZoom,
       handleToggleBookmark,
+      handleToggleSplit,
+      handleUpdateSettings,
+      store.settings.bookmarksBarVisible,
       tabs,
     ]
   );
@@ -626,15 +910,45 @@ export function BrowserShell() {
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
-      if (key === 'escape' && drawer) {
-        setDrawer(null);
+      if (key === 'escape') {
+        if (activePopover) {
+          setActivePopover(null);
+          return;
+        }
+        if (tabSearchOpen) {
+          setTabSearchOpen(false);
+          return;
+        }
+        if (findOpen) {
+          setFindOpen(false);
+          return;
+        }
+        if (drawer) {
+          setDrawer(null);
+          return;
+        }
+      }
+
+      if (event.key === 'F12') {
+        event.preventDefault();
+        runShortcut('toggle-devtools');
         return;
       }
+
       if (!mod) return;
 
-      if (key === 't') {
+      if (key === 't' && event.shiftKey) {
+        event.preventDefault();
+        runShortcut('restore-tab');
+      } else if (key === 't') {
         event.preventDefault();
         runShortcut('new-tab');
+      } else if (key === 'n' && event.shiftKey) {
+        event.preventDefault();
+        runShortcut('new-private-tab');
+      } else if (key === 'a' && event.shiftKey) {
+        event.preventDefault();
+        runShortcut('tab-search');
       } else if (key === 'w') {
         event.preventDefault();
         runShortcut('close-tab');
@@ -644,6 +958,9 @@ export function BrowserShell() {
       } else if (key === 'r') {
         event.preventDefault();
         runShortcut('reload');
+      } else if (key === 'b' && event.shiftKey) {
+        event.preventDefault();
+        runShortcut('toggle-bookmarks-bar');
       } else if (key === 'b') {
         event.preventDefault();
         runShortcut('toggle-sidebar');
@@ -653,6 +970,21 @@ export function BrowserShell() {
       } else if (key === 'd') {
         event.preventDefault();
         runShortcut('toggle-bookmark');
+      } else if (key === 'f') {
+        event.preventDefault();
+        runShortcut('find-in-page');
+      } else if (key === '\\') {
+        event.preventDefault();
+        runShortcut('toggle-split');
+      } else if (key === '=' || key === '+') {
+        event.preventDefault();
+        runShortcut('zoom-in');
+      } else if (key === '-') {
+        event.preventDefault();
+        runShortcut('zoom-out');
+      } else if (key === '0') {
+        event.preventDefault();
+        runShortcut('zoom-reset');
       } else if (event.key === 'Tab') {
         event.preventDefault();
         runShortcut(event.shiftKey ? 'prev-tab' : 'next-tab');
@@ -661,10 +993,10 @@ export function BrowserShell() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawer, runShortcut]);
+  }, [activePopover, drawer, findOpen, runShortcut, tabSearchOpen]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--diynosk-bg)] text-[#ECEEF2]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--diynosk-bg)] text-[var(--diynosk-text)]">
       <WindowChrome
         tabs={tabs}
         activeTabId={activeTabId}
@@ -677,7 +1009,10 @@ export function BrowserShell() {
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}
+        onTogglePinTab={handleTogglePinTab}
+        onToggleMuteTab={handleToggleMuteTab}
         onNewTab={handleNewTab}
+        onOpenTabSearch={() => setTabSearchOpen(true)}
         onMinimize={() =>
           isDesktop
             ? desktopBridge.minimizeWindow().catch(() => {})
@@ -705,12 +1040,13 @@ export function BrowserShell() {
             downloadsCount={downloads.length}
             onSelectTab={handleSelectTab}
             onCloseTab={handleCloseTab}
+            onToggleMuteTab={handleToggleMuteTab}
             onNewTab={handleNewTab}
             onOpenDrawer={setDrawer}
           />
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           <OmniboxBar
             activeTab={activeTab}
             addressValue={addressValue}
@@ -719,8 +1055,12 @@ export function BrowserShell() {
             isBookmarked={isBookmarked}
             canGoBack={canGoBack}
             canGoForward={canGoForward}
-            tabLayout={store.settings.tabLayout}
-            activeDrawer={drawer}
+            bookmarksBarVisible={store.settings.bookmarksBarVisible}
+            bookmarks={store.bookmarks}
+            splitActive={Boolean(splitTab)}
+            readerMode={readerMode}
+            activeProfile={store.settings.activeProfile}
+            activePopover={activePopover}
             accentColor={store.settings.accentColor}
             inputRef={omniboxRef}
             onAddressChange={setAddressValue}
@@ -730,34 +1070,77 @@ export function BrowserShell() {
             onReload={handleReload}
             onGoHome={handleGoHome}
             onToggleBookmark={handleToggleBookmark}
-            onToggleAdblock={() =>
-              handleUpdateSettings({
-                adblockEnabled: !store.settings.adblockEnabled,
-              })
+            onToggleSplit={handleToggleSplit}
+            onToggleReaderMode={handleToggleReaderMode}
+            onTogglePopover={(pop) =>
+              setActivePopover((prev) => (prev === pop ? null : pop))
             }
-            onOpenDrawer={setDrawer}
+            onOpenFind={() => {
+              setFindOpen(true);
+              window.setTimeout(() => findInputRef.current?.focus(), 0);
+            }}
+            onNavigateBookmark={(url) => handleNavigate(url)}
           />
 
-          <WebContentView
-            activeTab={activeTab}
-            isDesktop={isDesktop}
-            pinnedSites={store.pinnedSites}
-            searchEngine={store.settings.searchEngine}
-            accentColor={store.settings.accentColor}
-            totalBlocked={store.totalBlocked}
-            adblockEnabled={store.settings.adblockEnabled}
-            onSyncBounds={handleSyncBounds}
-            onNavigate={(raw) => handleNavigate(raw)}
-            onAddPin={handleAddPin}
-            onRemovePin={handleRemovePin}
-            onChangeAccent={(hex) => handleUpdateSettings({ accentColor: hex })}
-          />
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            <FindInPageBar
+              open={findOpen}
+              query={findQuery}
+              matchCount={findMatchCount}
+              inputRef={findInputRef}
+              onQueryChange={(q) => {
+                setFindQuery(q);
+                if (isDesktop && activeTab && q.trim()) {
+                  desktopBridge.findInPage(activeTab.id, q, false).catch(() => {});
+                }
+              }}
+              onFindStep={(backwards) => {
+                if (isDesktop && activeTab && findQuery.trim()) {
+                  desktopBridge
+                    .findInPage(activeTab.id, findQuery, backwards)
+                    .catch(() => {});
+                }
+              }}
+              onClose={() => {
+                setFindOpen(false);
+                setFindQuery('');
+              }}
+            />
+
+            <WebContentView
+              activeTab={activeTab}
+              splitTab={splitTab}
+              isDesktop={isDesktop}
+              pinnedSites={store.pinnedSites}
+              searchEngine={store.settings.searchEngine}
+              theme={store.settings.theme}
+              accentColor={store.settings.accentColor}
+              totalBlocked={store.totalBlocked}
+              adblockEnabled={store.settings.adblockEnabled}
+              fingerprintProtection={store.settings.fingerprintProtection}
+              readerMode={readerMode}
+              findQuery={findOpen ? findQuery : ''}
+              onSyncBounds={handleSyncBounds}
+              onNavigate={handleNavigate}
+              onNewPrivateTab={() => handleNewTab(true)}
+              onAddPin={handleAddPin}
+              onRemovePin={handleRemovePin}
+              onChangeSearchEngine={(searchEngine) =>
+                handleUpdateSettings({ searchEngine })
+              }
+              onChangeTheme={(theme) => handleUpdateSettings({ theme })}
+              onChangeAccent={(hex) => handleUpdateSettings({ accentColor: hex })}
+              onCloseSplit={() => setSplitTabId(null)}
+            />
+          </div>
         </main>
 
         <BrowserDrawer
           drawer={drawer}
           store={store}
+          activeTab={activeTab}
           downloads={downloads}
+          blockedLogs={blockedLogs}
           version={version}
           updateState={updateState}
           onClose={() => setDrawer(null)}
@@ -796,16 +1179,52 @@ export function BrowserShell() {
               setDownloads([]);
             }
           }}
+          onClearBrowsingData={handleClearBrowsingData}
           onUpdateSettings={handleUpdateSettings}
           onCheckUpdates={handleCheckUpdates}
           onInstallUpdate={handleInstallUpdate}
+        />
+
+        <OmniboxPopovers
+          activePopover={activePopover}
+          activeTab={activeTab}
+          settings={store.settings}
+          totalBlocked={store.totalBlocked}
+          sitePermissions={store.sitePermissions}
+          recentlyClosedCount={recentlyClosed.length}
+          onClosePopover={() => setActivePopover(null)}
+          onUpdateSettings={handleUpdateSettings}
+          onUpdateSitePermission={handleUpdateSitePermission}
+          onSetZoom={handleSetZoom}
+          onNewTab={handleNewTab}
+          onRestoreClosedTab={handleRestoreClosedTab}
+          onOpenFind={() => {
+            setFindOpen(true);
+            window.setTimeout(() => findInputRef.current?.focus(), 0);
+          }}
+          onToggleSplit={handleToggleSplit}
+          onOpenDrawer={(d) => setDrawer(d)}
+          onClearRecentHistory={() => {
+            setDrawer('settings');
+          }}
+        />
+
+        <TabSearchModal
+          open={tabSearchOpen}
+          tabs={tabs}
+          activeTabId={activeTabId}
+          recentlyClosed={recentlyClosed}
+          accentColor={store.settings.accentColor}
+          onSelectTab={handleSelectTab}
+          onRestoreClosedTab={handleRestoreClosedTab}
+          onClose={() => setTabSearchOpen(false)}
         />
 
         {notice && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-white/15 bg-[#171A22] px-4 py-2 text-xs font-medium text-[#ECEEF2] shadow-lg"
+            className="pointer-events-none fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] px-4 py-2 text-xs font-medium text-[var(--diynosk-text)] shadow-lg"
           >
             {notice}
           </div>

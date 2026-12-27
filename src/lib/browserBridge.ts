@@ -1,12 +1,15 @@
 import {
+  BlockedRequestLog,
   BootstrapPayload,
   BrowserSettings,
   BrowserStore,
   ButtonRect,
+  ClosedTabEntry,
   ContentBounds,
   DownloadItem,
   NEWTAB_URL,
   ShortcutAction,
+  SitePermissionRule,
   TabMeta,
   UpdateCheckState,
 } from '../types/browser';
@@ -40,15 +43,25 @@ export async function tauriListen<T>(
 
 export const desktopBridge = {
   getBootstrapState: () => tauriInvoke<BootstrapPayload>('get_bootstrap_state'),
-  createTab: (url?: string) => tauriInvoke<TabMeta>('create_tab', { url: url ?? NEWTAB_URL }),
+  createTab: (url?: string, isPrivate?: boolean) =>
+    tauriInvoke<TabMeta>('create_tab', { url: url ?? NEWTAB_URL, isPrivate: Boolean(isPrivate) }),
   closeTab: (tabId: string) => tauriInvoke<void>('close_tab', { tabId }),
+  restoreClosedTab: () => tauriInvoke<TabMeta | null>('restore_closed_tab'),
   switchTab: (tabId: string) => tauriInvoke<void>('switch_tab', { tabId }),
+  togglePinTab: (tabId: string) => tauriInvoke<void>('toggle_pin_tab', { tabId }),
+  toggleMuteTab: (tabId: string) => tauriInvoke<void>('toggle_mute_tab', { tabId }),
+  setTabZoom: (tabId: string, zoomLevel: number) =>
+    tauriInvoke<void>('set_tab_zoom', { tabId, zoomLevel }),
   navigateTab: (tabId: string, input: string) =>
     tauriInvoke<void>('navigate_tab', { tabId, input }),
   goBack: (tabId: string) => tauriInvoke<void>('tab_go_back', { tabId }),
   goForward: (tabId: string) => tauriInvoke<void>('tab_go_forward', { tabId }),
   reload: (tabId: string) => tauriInvoke<void>('tab_reload', { tabId }),
   goHome: (tabId: string) => tauriInvoke<void>('tab_go_home', { tabId }),
+  findInPage: (tabId: string, query: string, backwards?: boolean) =>
+    tauriInvoke<void>('find_in_page', { tabId, query, backwards: Boolean(backwards) }),
+  applyReaderMode: (tabId: string, enabled: boolean) =>
+    tauriInvoke<void>('apply_reader_mode', { tabId, enabled }),
   syncContentBounds: (bounds: ContentBounds) =>
     tauriInvoke<void>('sync_content_bounds', { bounds }),
   syncMaximizeButtonRect: (rect: ButtonRect | null) =>
@@ -60,6 +73,14 @@ export const desktopBridge = {
   deleteHistoryEntry: (id: string) =>
     tauriInvoke<BrowserStore>('delete_history_entry', { id }),
   clearHistory: () => tauriInvoke<BrowserStore>('clear_history'),
+  clearBrowsingData: (options: {
+    clearHistory: boolean;
+    clearDownloads: boolean;
+    clearPermissions: boolean;
+    clearClosedTabs: boolean;
+  }) => tauriInvoke<BrowserStore>('clear_browsing_data', options),
+  updateSitePermission: (rule: SitePermissionRule) =>
+    tauriInvoke<BrowserStore>('update_site_permission', { rule }),
   savePinnedSite: (title: string, url: string, accent: string) =>
     tauriInvoke<BrowserStore>('save_pinned_site', { title, url, accent }),
   removePinnedSite: (id: string) => tauriInvoke<BrowserStore>('remove_pinned_site', { id }),
@@ -71,13 +92,32 @@ export const desktopBridge = {
   closeWindow: () => tauriInvoke<void>('win_close'),
   subscribeDownloads: (handler: (items: DownloadItem[]) => void) =>
     tauriListen<DownloadItem[]>('diynosk://downloads-changed', handler),
-  subscribeTabs: (handler: (data: { tabs: TabMeta[]; activeTabId: string | null }) => void) =>
-    tauriListen<{ tabs: TabMeta[]; activeTabId: string | null }>('diynosk://tabs-changed', handler),
-  subscribeBlocked: (handler: (data: { tabId: string; domain: string; totalBlocked: number }) => void) =>
-    tauriListen<{ tabId: string; domain: string; totalBlocked: number }>(
-      'diynosk://blocked',
-      handler
-    ),
+  subscribeTabs: (
+    handler: (data: {
+      tabs: TabMeta[];
+      activeTabId: string | null;
+      recentlyClosed?: ClosedTabEntry[];
+    }) => void
+  ) =>
+    tauriListen<{
+      tabs: TabMeta[];
+      activeTabId: string | null;
+      recentlyClosed?: ClosedTabEntry[];
+    }>('diynosk://tabs-changed', handler),
+  subscribeBlocked: (
+    handler: (data: {
+      tabId: string;
+      domain: string;
+      totalBlocked: number;
+      log?: BlockedRequestLog;
+    }) => void
+  ) =>
+    tauriListen<{
+      tabId: string;
+      domain: string;
+      totalBlocked: number;
+      log?: BlockedRequestLog;
+    }>('diynosk://blocked', handler),
   subscribeShortcut: (handler: (data: { action: ShortcutAction }) => void) =>
     tauriListen<{ action: ShortcutAction }>('diynosk://shortcut', handler),
   subscribeMaxButtonHover: (handler: (hovered: boolean) => void) =>

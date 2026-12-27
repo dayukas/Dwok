@@ -2,13 +2,18 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::adblock::AdblockRuntime;
-use crate::models::{BrowserStore, ButtonRect, ContentBounds, DownloadItem, TabMeta};
+use crate::models::{
+    BlockedRequestLog, BrowserStore, ButtonRect, ClosedTabEntry, ContentBounds, DownloadItem,
+    TabMeta,
+};
 
 pub struct RuntimeState {
     pub tabs: Vec<TabMeta>,
     pub active_tab_id: Option<String>,
     pub store: BrowserStore,
     pub downloads: Vec<DownloadItem>,
+    pub recently_closed: Vec<ClosedTabEntry>,
+    pub blocked_logs: Vec<BlockedRequestLog>,
     pub content_bounds: ContentBounds,
     pub max_button_rect: Option<ButtonRect>,
     pub overlay_open: bool,
@@ -23,6 +28,7 @@ impl AppState {
     pub fn new(store: BrowserStore) -> Self {
         let adblock = AdblockRuntime::new(
             store.settings.adblock_enabled,
+            store.settings.block_scripts,
             &store.settings.custom_blocked_domains,
         );
         Self {
@@ -31,6 +37,8 @@ impl AppState {
                 active_tab_id: None,
                 store,
                 downloads: Vec::new(),
+                recently_closed: Vec::new(),
+                blocked_logs: Vec::new(),
                 content_bounds: ContentBounds::default(),
                 max_button_rect: None,
                 overlay_open: false,
