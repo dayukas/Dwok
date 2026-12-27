@@ -58,13 +58,10 @@ jobs:
           workspaces: ./src-tauri -> target
 
       - name: Install frontend dependencies (npm)
-        shell: pwsh
+        shell: bash
         run: |
-          if (Test-Path "package-lock.json") {
-            npm ci --include=optional
-          } else {
-            npm install --include=optional
-          }
+          rm -rf node_modules package-lock.json
+          npm install --include=optional
 
       - name: Stamp version into package.json, Cargo.toml, and tauri.conf.json
         shell: bash
