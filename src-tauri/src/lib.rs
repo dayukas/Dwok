@@ -34,33 +34,40 @@ pub fn run() {
             let initial_width = 1280.0;
             let initial_height = 800.0;
 
-            let window = WindowBuilder::new(app, "main")
-                .title("Diynosk")
-                .inner_size(initial_width, initial_height)
-                .min_inner_size(900.0, 600.0)
-                .decorations(false)
-                .resizable(true)
-                .center()
-                .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let Ok(window) = WindowBuilder::new(&handle, "main")
+                    .title("Diynosk")
+                    .inner_size(initial_width, initial_height)
+                    .min_inner_size(900.0, 600.0)
+                    .decorations(false)
+                    .resizable(true)
+                    .center()
+                    .build()
+                else {
+                    return;
+                };
 
-            // Trusted shell webview fills the entire main window and owns all IPC capabilities.
-            let shell_builder =
-                WebviewBuilder::new("shell", WebviewUrl::App("index.html".into()));
-            window.add_child(
-                shell_builder,
-                LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(initial_width, initial_height),
-            )?;
+                // Trusted shell webview fills the entire main window and owns all IPC capabilities.
+                let shell_builder =
+                    WebviewBuilder::new("shell", WebviewUrl::App("index.html".into()))
+                        .auto_resize();
+                let _ = window.add_child(
+                    shell_builder,
+                    LogicalPosition::new(0.0, 0.0),
+                    LogicalSize::new(initial_width, initial_height),
+                );
 
-            let app_for_resize = app.handle().clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::Resized(size) = event {
-                    let _ = handle_window_resized(&app_for_resize, *size);
-                }
+                let app_for_resize = handle.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::Resized(size) = event {
+                        let _ = handle_window_resized(&app_for_resize, *size);
+                    }
+                });
+
+                // Open the initial New Tab cleanly inside the shell.
+                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()));
             });
-
-            // Open the initial New Tab cleanly inside the shell.
-            let _ = create_tab_impl(app.handle(), Some(NEWTAB_URL.to_string()));
 
             Ok(())
         })

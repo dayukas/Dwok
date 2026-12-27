@@ -38,22 +38,22 @@ pub fn get_bootstrap_state(app: AppHandle) -> Result<BootstrapPayload, String> {
 }
 
 #[tauri::command]
-pub fn create_tab(app: AppHandle, url: Option<String>) -> Result<TabMeta, String> {
+pub async fn create_tab(app: AppHandle, url: Option<String>) -> Result<TabMeta, String> {
     create_tab_impl(&app, url)
 }
 
 #[tauri::command]
-pub fn close_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+pub async fn close_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
     close_tab_impl(&app, &tab_id)
 }
 
 #[tauri::command]
-pub fn switch_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+pub async fn switch_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
     switch_tab_impl(&app, &tab_id)
 }
 
 #[tauri::command]
-pub fn navigate_tab(app: AppHandle, tab_id: String, input: String) -> Result<(), String> {
+pub async fn navigate_tab(app: AppHandle, tab_id: String, input: String) -> Result<(), String> {
     navigate_tab_impl(&app, &tab_id, &input)
 }
 
@@ -97,7 +97,7 @@ pub fn tab_reload(app: AppHandle, tab_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn tab_go_home(app: AppHandle, tab_id: String) -> Result<(), String> {
+pub async fn tab_go_home(app: AppHandle, tab_id: String) -> Result<(), String> {
     let homepage = {
         let state = app.state::<AppState>();
         let guard = state
