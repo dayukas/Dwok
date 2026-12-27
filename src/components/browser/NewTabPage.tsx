@@ -1,18 +1,19 @@
-import { FormEvent, useState } from 'react';
-import { EyeOff, Plus, Search, Shield, X } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { EyeOff, Pencil, Plus, Search, Shield, X } from 'lucide-react';
 import {
   BrowserTheme,
   FingerprintMode,
+  HistoryEntry,
   PinnedSite,
   SearchEngineId,
 } from '../../types/browser';
-import { ACCENT_PRESETS } from '../../utils/browserState';
+import { computeMostVisitedSites } from '../../utils/browserState';
 import { extractInitials, getDisplayHost, SEARCH_ENGINES } from '../../utils/url';
-
-const APP_ICON_SRC = '/src/assets/images/diynosk_app_icon_1798334063600.jpg';
+import { DiynoskLogo } from './DiynoskLogo';
 
 interface NewTabPageProps {
   pinnedSites: PinnedSite[];
+  history?: HistoryEntry[];
   searchEngine: SearchEngineId;
   theme: BrowserTheme;
   accentColor: string;
@@ -20,17 +21,59 @@ interface NewTabPageProps {
   adblockEnabled: boolean;
   fingerprintProtection: FingerprintMode;
   isPrivate: boolean;
+  readingListCount: number;
   onNavigate: (input: string) => void;
   onNewPrivateTab: () => void;
+  onOpenReadingList: () => void;
   onAddPin: (title: string, url: string, accent: string) => void;
+  onUpdatePin?: (id: string, title: string, url: string, accent: string) => void;
   onRemovePin: (id: string) => void;
   onChangeSearchEngine: (engine: SearchEngineId) => void;
-  onChangeTheme: (theme: BrowserTheme) => void;
-  onChangeAccent: (hex: string) => void;
+}
+
+function ShortcutFavicon({ host, title }: { host: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [host]);
+
+  if (!host || failed) {
+    return (
+      <span className="text-xs font-semibold text-[var(--diynosk-text)]">
+        {extractInitials(title || host)}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
+      alt=""
+      width={24}
+      height={24}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="h-6 w-6 rounded-sm object-contain"
+    />
+  );
+}
+
+function formatClock(now: Date): { time: string; date: string } {
+  return {
+    time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    date: now.toLocaleDateString([], {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    }),
+  };
 }
 
 export function NewTabPage({
   pinnedSites,
+  history = [],
   searchEngine,
   theme,
   accentColor,
@@ -38,22 +81,67 @@ export function NewTabPage({
   adblockEnabled,
   fingerprintProtection,
   isPrivate,
+  readingListCount,
   onNavigate,
   onNewPrivateTab,
+  onOpenReadingList,
   onAddPin,
+  onUpdatePin,
   onRemovePin,
   onChangeSearchEngine,
-  onChangeTheme,
-  onChangeAccent,
 }: NewTabPageProps) {
   const [query, setQuery] = useState('');
   const [addingPin, setAddingPin] = useState(false);
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [pinTitle, setPinTitle] = useState('');
   const [pinUrl, setPinUrl] = useState('');
   const [pinError, setPinError] = useState('');
+  const [clock, setClock] = useState(() => formatClock(new Date()));
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync clock cleanly to the start of each minute for zero wasted ticks.
+  useEffect(() => {
+    let timeoutId: number;
+    const schedule = () => {
+      const now = new Date();
+      setClock(formatClock(now));
+      const msToNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50;
+      timeoutId = window.setTimeout(schedule, Math.max(1000, msToNextMinute));
+    };
+    const now = new Date();
+    const initialDelay = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50;
+    timeoutId = window.setTimeout(schedule, Math.max(1000, initialDelay));
+    return () => window.clearTimeout(timeoutId);
+  }, []);
+
+  // Press `/` anywhere on the New Tab Page to jump straight into search.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const mostVisited = useMemo(
+    () => (isPrivate ? [] : computeMostVisitedSites(history, pinnedSites, 6)),
+    [history, isPrivate, pinnedSites]
+  );
 
   const engineLabel =
-    SEARCH_ENGINES.find((e) => e.id === searchEngine)?.label ?? 'DuckDuckGo';
+    SEARCH_ENGINES.find((e) => e.id === searchEngine)?.label ?? 'Brave Search';
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -62,143 +150,250 @@ export function NewTabPage({
     setQuery('');
   };
 
-  const handleCreatePin = (event: FormEvent<HTMLFormElement>) => {
+  const handleSavePin = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!pinTitle.trim() || !pinUrl.trim()) {
-      setPinError('Enter both a shortcut name and website URL.');
+    const title = pinTitle.trim();
+    const rawUrl = pinUrl.trim();
+    if (!title || !rawUrl) {
+      setPinError('Enter both a name and website URL.');
       return;
     }
     setPinError('');
-    onAddPin(pinTitle.trim(), pinUrl.trim(), accentColor);
+    if (editingPinId && onUpdatePin) {
+      onUpdatePin(editingPinId, title, rawUrl, accentColor);
+    } else {
+      onAddPin(title, rawUrl, accentColor);
+    }
     setPinTitle('');
     setPinUrl('');
+    setEditingPinId(null);
     setAddingPin(false);
   };
 
   return (
-    <div className="diynosk-scroll relative flex h-full w-full flex-col items-center justify-between overflow-y-auto bg-[var(--diynosk-bg)] px-6 py-8 text-[var(--diynosk-text)]">
-      {/* Subtle Brave/Chrome topbar stats line */}
-      <div className="flex w-full max-w-3xl items-center justify-between text-xs text-[var(--diynosk-muted)]">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-1.5">
-            <Shield
-              className="h-3.5 w-3.5"
-              style={{ color: adblockEnabled ? accentColor : undefined }}
-              aria-hidden="true"
-            />
-            <span className="font-mono-tabular font-medium text-[var(--diynosk-text)]">
-              {totalBlocked}
-            </span>
-            <span>trackers blocked</span>
-          </div>
-          <span className="hidden sm:inline">
-            Fingerprint shield: {fingerprintProtection}
+    <div
+      className="diynosk-scroll relative flex h-full w-full flex-col items-center overflow-y-auto bg-[var(--diynosk-bg)] px-6 py-6 text-[var(--diynosk-text)]"
+      style={
+        theme === 'diynosk-crimson' && !isPrivate
+          ? {
+              backgroundImage:
+                'radial-gradient(680px 320px at 50% 30%, rgba(194, 34, 72, 0.13), rgba(75, 13, 30, 0.04) 50%, transparent 78%)',
+            }
+          : undefined
+      }
+    >
+      {/* Quiet top bar — only real session info */}
+      <div className="flex w-full max-w-4xl items-center justify-between gap-4 text-xs text-[var(--diynosk-muted)]">
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          {totalBlocked > 0 && (
+            <>
+              <Shield
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: adblockEnabled ? accentColor : undefined }}
+                aria-hidden="true"
+              />
+              <span>
+                <strong className="font-mono-tabular font-semibold text-[var(--diynosk-text)]">
+                  {totalBlocked}
+                </strong>{' '}
+                blocked
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+          <span className="capitalize">
+            {fingerprintProtection === 'off'
+              ? 'Standard privacy'
+              : `${fingerprintProtection} privacy`}
           </span>
+          {readingListCount > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={onOpenReadingList}
+                className="hover:text-[var(--diynosk-text)] hover:underline"
+              >
+                {readingListCount} saved
+              </button>
+            </>
+          )}
         </div>
 
         {!isPrivate && (
           <button
             type="button"
             onClick={onNewPrivateTab}
-            className="flex items-center gap-1.5 rounded-full border border-[var(--diynosk-border)] px-3 py-1 text-xs font-medium text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+            className="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--diynosk-muted)] whitespace-nowrap transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
           >
             <EyeOff className="h-3.5 w-3.5 text-[#A78BFA]" aria-hidden="true" />
-            New Private Tab
+            Private window
           </button>
         )}
       </div>
 
-      {/* Main Chrome / Brave Centerpiece */}
-      <div className="w-full max-w-2xl py-8">
+      {/* Centered calm Chrome / Brave centerpiece */}
+      <div className="my-auto w-full max-w-2xl py-10">
         <div className="flex flex-col items-center text-center">
-          <div className="flex items-center gap-3">
+          {!isPrivate && (
+            <>
+              <div className="font-mono-tabular text-5xl font-light tracking-tight text-[var(--diynosk-text)] sm:text-6xl">
+                {clock.time}
+              </div>
+              <div className="mt-1.5 text-xs font-medium text-[var(--diynosk-muted)]">
+                {clock.date}
+              </div>
+            </>
+          )}
+
+          <div className={`flex items-center gap-2.5 ${isPrivate ? '' : 'mt-6'}`}>
             {isPrivate ? (
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#8B5CF6]/15 text-[#A78BFA]">
                 <EyeOff className="h-5 w-5" aria-hidden="true" />
               </div>
             ) : (
-              <img
-                src={APP_ICON_SRC}
-                alt="Diynosk"
-                referrerPolicy="no-referrer"
-                className="h-10 w-10 rounded-xl object-cover shadow-md"
-              />
+              <DiynoskLogo size={26} accentColor={accentColor} />
             )}
-            <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
-              {isPrivate ? 'Private Browsing' : 'Diynosk'}
+            <h1
+              className={`font-display font-semibold tracking-tight ${
+                isPrivate ? 'text-3xl sm:text-4xl' : 'text-xl text-[var(--diynosk-text)]/90'
+              }`}
+            >
+              {isPrivate ? 'Private Tab' : 'Diynosk'}
             </h1>
           </div>
+
           {isPrivate && (
-            <p className="mt-2 max-w-md text-xs text-[var(--diynosk-muted)]">
-              Pages opened in private tabs are isolated in an incognito WebView2 context and never written to local browsing history.
+            <p className="mt-2.5 max-w-md text-xs leading-relaxed text-[var(--diynosk-muted)]">
+              Private tabs stay isolated in memory. Visited pages, searches, and closed tabs are never saved to history.
             </p>
           )}
         </div>
 
-        {/* Clean Chrome/Brave Pill Search Bar */}
+        {/* Clean search bar */}
         <form
           onSubmit={handleSearch}
-          className="mx-auto mt-8 flex h-12 w-full max-w-xl items-center gap-2 rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-4 shadow-sm transition-colors focus-within:border-[var(--diynosk-accent)] focus-within:bg-[var(--diynosk-surface-elevated)]"
+          className="mx-auto mt-7 flex h-12 w-full max-w-xl items-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] pr-2 pl-4 shadow-sm transition-colors focus-within:border-[var(--diynosk-accent)] focus-within:bg-[var(--diynosk-surface-elevated)]"
         >
           <Search className="h-4 w-4 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
           <label htmlFor="newtab-search" className="sr-only">
             Search the web or enter URL
           </label>
           <input
+            ref={searchInputRef}
             id="newtab-search"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${engineLabel} or type a URL`}
-            className="w-full min-w-0 bg-transparent text-sm text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
+            className="mx-2.5 w-full min-w-0 bg-transparent text-sm text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <div className="h-5 w-px shrink-0 bg-[var(--diynosk-border)]" aria-hidden="true" />
           <select
             aria-label="New tab search engine"
             value={searchEngine}
             onChange={(e) => onChangeSearchEngine(e.target.value as SearchEngineId)}
-            className="shrink-0 rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2.5 py-1 text-xs text-[var(--diynosk-muted)] focus:outline-none"
+            className="shrink-0 cursor-pointer bg-transparent px-2.5 py-1 text-xs font-medium text-[var(--diynosk-muted)] hover:text-[var(--diynosk-text)] focus:outline-none"
           >
             {SEARCH_ENGINES.map((engine) => (
-              <option key={engine.id} value={engine.id}>
+              <option
+                key={engine.id}
+                value={engine.id}
+                className="bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)]"
+              >
                 {engine.label}
               </option>
             ))}
           </select>
         </form>
 
-        {/* Chrome Speed Dial Shortcut Tiles */}
-        <section aria-label="Pinned shortcuts" className="mt-10">
+        {/* Real shortcuts (user-added + real browsing history) */}
+        <section aria-label="Shortcuts" className="mt-9">
           <div className="mx-auto flex max-w-2xl flex-wrap items-start justify-center gap-2">
-            {pinnedSites.map((site) => (
+            {pinnedSites.map((site) => {
+              const host = getDisplayHost(site.url);
+              return (
+                <div
+                  key={site.id}
+                  className="group relative flex w-[84px] flex-col items-center rounded-xl p-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(site.url)}
+                    title={`${site.title} (${host})`}
+                    className="flex flex-col items-center gap-2 focus-visible:outline-none"
+                  >
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] shadow-sm">
+                      <ShortcutFavicon host={host} title={site.title} />
+                    </div>
+                    <span className="max-w-[76px] truncate text-xs font-medium text-[var(--diynosk-text)]">
+                      {site.title}
+                    </span>
+                  </button>
+                  {onUpdatePin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPinId(site.id);
+                        setPinTitle(site.title);
+                        setPinUrl(site.url);
+                        setPinError('');
+                        setAddingPin(true);
+                      }}
+                      aria-label={`Edit shortcut ${site.title}`}
+                      className="absolute top-1 left-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-muted)] opacity-0 shadow transition-opacity hover:text-[var(--diynosk-text)] group-hover:opacity-100 focus:opacity-100"
+                    >
+                      <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemovePin(site.id)}
+                    aria-label={`Remove shortcut ${site.title}`}
+                    className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-muted)] opacity-0 shadow transition-opacity hover:text-[var(--diynosk-text)] group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {mostVisited.map((site) => (
               <div
-                key={site.id}
+                key={`mv-${site.host}`}
                 className="group relative flex w-[84px] flex-col items-center rounded-xl p-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <button
                   type="button"
                   onClick={() => onNavigate(site.url)}
-                  title={`${site.title} (${getDisplayHost(site.url)})`}
+                  title={`${site.title} (${site.host})`}
                   className="flex flex-col items-center gap-2 focus-visible:outline-none"
                 >
-                  <div
-                    className="flex h-12 w-12 items-center justify-center rounded-full text-sm font-semibold text-white shadow-sm"
-                    style={{
-                      backgroundColor: site.accent,
-                    }}
-                  >
-                    {extractInitials(site.title)}
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)]">
+                    <ShortcutFavicon host={site.host} title={site.title} />
                   </div>
-                  <span className="max-w-[76px] truncate text-xs font-medium text-[var(--diynosk-text)]">
-                    {site.title}
+                  <span className="max-w-[76px] truncate text-xs font-medium text-[var(--diynosk-muted)] group-hover:text-[var(--diynosk-text)]">
+                    {site.host.replace(/\.[^.]+$/, '')}
                   </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onRemovePin(site.id)}
-                  aria-label={`Remove shortcut ${site.title}`}
-                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-muted)] opacity-0 shadow transition-opacity hover:text-[var(--diynosk-text)] group-hover:opacity-100 focus:opacity-100"
+                  onClick={() => onAddPin(site.host.replace(/\.[^.]+$/, ''), site.url, accentColor)}
+                  aria-label={`Pin ${site.host}`}
+                  title="Pin shortcut"
+                  className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-muted)] opacity-0 shadow transition-opacity hover:text-[var(--diynosk-text)] group-hover:opacity-100 focus:opacity-100"
                 >
-                  <X className="h-3 w-3" aria-hidden="true" />
+                  <Plus className="h-3 w-3" aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -206,6 +401,9 @@ export function NewTabPage({
             <button
               type="button"
               onClick={() => {
+                setEditingPinId(null);
+                setPinTitle('');
+                setPinUrl('');
                 setAddingPin((prev) => !prev);
                 setPinError('');
               }}
@@ -215,15 +413,26 @@ export function NewTabPage({
               <div className="flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-[var(--diynosk-border)] bg-[var(--diynosk-surface)]">
                 <Plus className="h-5 w-5" aria-hidden="true" />
               </div>
-              <span className="whitespace-nowrap text-xs font-medium">Add shortcut</span>
+              <span className="text-xs font-medium whitespace-nowrap">Add shortcut</span>
             </button>
           </div>
 
           {addingPin && (
             <form
-              onSubmit={handleCreatePin}
+              onSubmit={handleSavePin}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setAddingPin(false);
+                  setEditingPinId(null);
+                  setPinError('');
+                }
+              }}
               className="mx-auto mt-4 max-w-md rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] p-4 shadow-lg"
             >
+              <div className="mb-2.5 text-xs font-semibold">
+                {editingPinId ? 'Edit shortcut' : 'Add shortcut'}
+              </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="pin-title" className="sr-only">
@@ -234,8 +443,9 @@ export function NewTabPage({
                     type="text"
                     value={pinTitle}
                     onChange={(e) => setPinTitle(e.target.value)}
-                    placeholder="Name (e.g. Hacker News)"
-                    className="h-9 w-full rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
+                    placeholder="Name"
+                    autoFocus
+                    className="h-9 w-full rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:border-[var(--diynosk-accent)] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -247,8 +457,8 @@ export function NewTabPage({
                     type="text"
                     value={pinUrl}
                     onChange={(e) => setPinUrl(e.target.value)}
-                    placeholder="URL (e.g. news.ycombinator.com)"
-                    className="h-9 w-full rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
+                    placeholder="https://…"
+                    className="h-9 w-full rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:border-[var(--diynosk-accent)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -260,6 +470,7 @@ export function NewTabPage({
                   type="button"
                   onClick={() => {
                     setAddingPin(false);
+                    setEditingPinId(null);
                     setPinError('');
                   }}
                   className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)]"
@@ -277,56 +488,6 @@ export function NewTabPage({
             </form>
           )}
         </section>
-      </div>
-
-      {/* Footer: Clean Chrome/Brave Theme & Accent Bar */}
-      <div className="flex w-full max-w-3xl flex-wrap items-center justify-between gap-4 border-t border-[var(--diynosk-border)] pt-3 text-xs text-[var(--diynosk-muted)]">
-        <div className="flex items-center gap-1.5" role="group" aria-label="Browser theme">
-          {([
-            { id: 'chrome-dark', label: 'Chrome Dark' },
-            { id: 'obsidian', label: 'Obsidian' },
-            { id: 'pure-black', label: 'Pure Black' },
-            { id: 'light', label: 'Light' },
-          ] as const).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => onChangeTheme(opt.id)}
-              aria-pressed={theme === opt.id}
-              className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
-                theme === opt.id
-                  ? 'bg-[var(--diynosk-hover)] font-medium text-[var(--diynosk-text)]'
-                  : 'hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2" role="group" aria-label="Accent color">
-          <span>Accent</span>
-          <div className="flex items-center gap-1.5">
-            {ACCENT_PRESETS.map((preset) => {
-              const selected =
-                preset.hex.toLowerCase() === accentColor.toLowerCase();
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => onChangeAccent(preset.hex)}
-                  aria-label={`Set accent color to ${preset.label}`}
-                  aria-pressed={selected}
-                  title={preset.label}
-                  className={`h-4 w-4 rounded-full transition-transform hover:scale-110 ${
-                    selected ? 'ring-2 ring-[var(--diynosk-text)] ring-offset-2 ring-offset-[var(--diynosk-bg)]' : ''
-                  }`}
-                  style={{ backgroundColor: preset.hex }}
-                />
-              );
-            })}
-          </div>
-        </div>
       </div>
     </div>
   );

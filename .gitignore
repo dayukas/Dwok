@@ -9,8 +9,11 @@ coverage/
 .env*
 !.env.example
 .playwright-cli
-# Never commit Tauri signing private keys
+# Never commit Tauri signing private keys or local vault files
 *.key
 !*.key.pub
+vault.enc
+vault.enc.tmp
+*.vault
 src-tauri/target
 src-tauri/gen/schemas

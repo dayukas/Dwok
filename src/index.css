@@ -7,63 +7,92 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
-/* Default: Chrome/Brave Slate Dark */
+/* Default: Diynosk Crimson Obsidian (signature deep near-black + velvet wine accent) */
 :root,
+html[data-theme="diynosk-crimson"] {
+  color-scheme: dark;
+  --diynosk-accent: #c81e45;
+  --diynosk-accent-soft: #9d1739;
+  --diynosk-accent-gradient: linear-gradient(135deg, #c22248 0%, #831431 54%, #4b0d1e 100%);
+  --diynosk-bg: #09090d;
+  --diynosk-frame: #050507;
+  --diynosk-surface: #111117;
+  --diynosk-surface-elevated: #181821;
+  --diynosk-toolbar: #13131a;
+  --diynosk-omnibox: #0a0a0f;
+  --diynosk-border: #26222c;
+  --diynosk-text: #f3f3f7;
+  --diynosk-muted: #9893a3;
+  --diynosk-hover: rgba(255, 255, 255, 0.075);
+}
+
+/* Chrome / Brave Slate Dark */
 html[data-theme="chrome-dark"] {
   color-scheme: dark;
   --diynosk-accent: #d9531e;
-  --diynosk-bg: #202124;
-  --diynosk-frame: #17181b;
-  --diynosk-surface: #292a2d;
-  --diynosk-surface-elevated: #35363a;
-  --diynosk-toolbar: #35363a;
-  --diynosk-omnibox: #202124;
-  --diynosk-border: #3c4043;
-  --diynosk-text: #e8eaed;
-  --diynosk-muted: #9aa0a6;
+  --diynosk-accent-soft: #b24016;
+  --diynosk-accent-gradient: linear-gradient(135deg, #e05b24 0%, #a63712 100%);
+  --diynosk-bg: #1e2024;
+  --diynosk-frame: #14161a;
+  --diynosk-surface: #26292e;
+  --diynosk-surface-elevated: #31343a;
+  --diynosk-toolbar: #2b2e34;
+  --diynosk-omnibox: #1b1d21;
+  --diynosk-border: #3a3e46;
+  --diynosk-text: #eceef1;
+  --diynosk-muted: #9aa0aa;
   --diynosk-hover: rgba(255, 255, 255, 0.08);
 }
 
 html[data-theme="obsidian"] {
   color-scheme: dark;
-  --diynosk-bg: #0f1117;
-  --diynosk-frame: #090b0f;
-  --diynosk-surface: #151821;
-  --diynosk-surface-elevated: #1e222d;
-  --diynosk-toolbar: #181b24;
-  --diynosk-omnibox: #0d0f14;
-  --diynosk-border: #252936;
-  --diynosk-text: #eceef2;
-  --diynosk-muted: #8e96a6;
-  --diynosk-hover: rgba(255, 255, 255, 0.07);
+  --diynosk-accent: #7c3aed;
+  --diynosk-accent-soft: #5b21b6;
+  --diynosk-accent-gradient: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
+  --diynosk-bg: #0c0e14;
+  --diynosk-frame: #07080c;
+  --diynosk-surface: #131620;
+  --diynosk-surface-elevated: #1c202c;
+  --diynosk-toolbar: #161923;
+  --diynosk-omnibox: #0b0d12;
+  --diynosk-border: #242938;
+  --diynosk-text: #eef0f5;
+  --diynosk-muted: #8f98aa;
+  --diynosk-hover: rgba(255, 255, 255, 0.075);
 }
 
 html[data-theme="pure-black"] {
   color-scheme: dark;
+  --diynosk-accent: #c81e45;
+  --diynosk-accent-soft: #8f1633;
+  --diynosk-accent-gradient: linear-gradient(135deg, #c22248 0%, #6f1129 100%);
   --diynosk-bg: #000000;
   --diynosk-frame: #000000;
-  --diynosk-surface: #0a0b0e;
-  --diynosk-surface-elevated: #14161c;
-  --diynosk-toolbar: #0e1014;
-  --diynosk-omnibox: #000000;
-  --diynosk-border: #1e212a;
-  --diynosk-text: #f3f4f6;
-  --diynosk-muted: #8b92a0;
-  --diynosk-hover: rgba(255, 255, 255, 0.08);
+  --diynosk-surface: #09090c;
+  --diynosk-surface-elevated: #121218;
+  --diynosk-toolbar: #0b0b0f;
+  --diynosk-omnibox: #030305;
+  --diynosk-border: #201f26;
+  --diynosk-text: #f5f5f7;
+  --diynosk-muted: #8e8d98;
+  --diynosk-hover: rgba(255, 255, 255, 0.085);
 }
 
 html[data-theme="light"] {
   color-scheme: light;
-  --diynosk-bg: #ffffff;
-  --diynosk-frame: #dfe3e8;
-  --diynosk-surface: #f1f3f4;
+  --diynosk-accent: #b81d42;
+  --diynosk-accent-soft: #8d1532;
+  --diynosk-accent-gradient: linear-gradient(135deg, #c22248 0%, #7d132e 100%);
+  --diynosk-bg: #fbfbfc;
+  --diynosk-frame: #e3e5ea;
+  --diynosk-surface: #f2f3f6;
   --diynosk-surface-elevated: #ffffff;
   --diynosk-toolbar: #ffffff;
-  --diynosk-omnibox: #f1f3f4;
-  --diynosk-border: #dadce0;
-  --diynosk-text: #202124;
-  --diynosk-muted: #5f6368;
-  --diynosk-hover: rgba(32, 33, 36, 0.07);
+  --diynosk-omnibox: #f1f2f5;
+  --diynosk-border: #d8dbe2;
+  --diynosk-text: #14151a;
+  --diynosk-muted: #5b5f69;
+  --diynosk-hover: rgba(20, 21, 26, 0.065);
 }
 
 html,
@@ -114,6 +143,30 @@ body,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+html[data-font-size="small"] {
+  font-size: 14.5px;
+}
+
+html[data-font-size="medium"] {
+  font-size: 16px;
+}
+
+html[data-font-size="large"] {
+  font-size: 17.5px;
+}
+
+html[data-font-size="x-large"] {
+  font-size: 19px;
 }
 
 @keyframes diynosk-progress {

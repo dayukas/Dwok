@@ -1,13 +1,22 @@
-import { FormEvent, RefObject } from 'react';
+import { FormEvent, RefObject, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
+  BookMarked,
   BookOpen,
   Columns2,
+  Download,
   EyeOff,
+  Folder,
+  Globe,
+  History,
   Home,
+  KeyRound,
   Lock,
   MoreVertical,
+  Plus,
+  Puzzle,
   RotateCw,
   Search,
   Shield,
@@ -16,78 +25,191 @@ import {
   Star,
   User,
 } from 'lucide-react';
-import { Bookmark, TabMeta } from '../../types/browser';
+import {
+  Bookmark as BookmarkItem,
+  BrowserExtensionItem,
+  DownloadItem,
+  HistoryEntry,
+  SearchEngineId,
+  SearchShortcut,
+  TabMeta,
+} from '../../types/browser';
+import { getDownloadProgressPercent } from '../../utils/downloads';
+import { buildOmniboxSuggestions } from '../../utils/browserState';
 import { getDisplayHost, isSecureUrl } from '../../utils/url';
 
 export type ActivePopover =
   | 'shields'
+  | 'extensions'
+  | 'downloads'
+  | 'passwords'
   | 'site-info'
   | 'zoom'
   | 'profile'
+  | 'bookmark'
   | 'menu'
   | null;
 
+export interface PopoverAnchor {
+  top: number;
+  left: number;
+  right: number;
+  bottom: number;
+}
+
 interface OmniboxBarProps {
   activeTab: TabMeta | null;
+  tabs: TabMeta[];
   addressValue: string;
+  searchEngine: SearchEngineId;
   adblockEnabled: boolean;
-  totalBlocked: number;
+  siteShieldsPaused: boolean;
   isBookmarked: boolean;
+  isInReadingList: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   bookmarksBarVisible: boolean;
-  bookmarks: Bookmark[];
+  showHomeButton?: boolean;
+  showDownloadsButton?: boolean;
+  bookmarks: BookmarkItem[];
+  history: HistoryEntry[];
+  customSearchShortcuts?: SearchShortcut[];
   splitActive: boolean;
   readerMode: boolean;
   activeProfile: string;
+  extensions?: BrowserExtensionItem[];
+  downloads?: DownloadItem[];
+  vaultUnlocked?: boolean;
+  vaultMatchCount?: number;
   activePopover: ActivePopover;
   accentColor: string;
   inputRef: RefObject<HTMLInputElement | null>;
   onAddressChange: (value: string) => void;
   onSubmitAddress: (raw: string) => void;
+  onSelectTab: (tabId: string) => void;
   onGoBack: () => void;
   onGoForward: () => void;
   onReload: () => void;
   onGoHome: () => void;
-  onToggleBookmark: () => void;
+  onToggleBookmark: (anchor?: PopoverAnchor) => void;
+  onSaveToReadingList: () => void;
   onToggleSplit: () => void;
   onToggleReaderMode: () => void;
-  onTogglePopover: (popover: Exclude<ActivePopover, null>) => void;
+  onTogglePopover: (popover: Exclude<ActivePopover, null>, anchor?: PopoverAnchor) => void;
   onOpenFind: () => void;
-  onNavigateBookmark: (url: string) => void;
+  onNavigateBookmark: (url: string, newTab?: boolean) => void;
+  onReorderBookmark?: (sourceId: string, targetId: string) => void;
+  onBookmarkContextMenu?: (bookmark: BookmarkItem, x: number, y: number) => void;
+  onAddBookmarkFromBar?: (anchor?: PopoverAnchor) => void;
 }
 
 export function OmniboxBar({
   activeTab,
+  tabs,
   addressValue,
+  searchEngine,
   adblockEnabled,
-  totalBlocked,
+  siteShieldsPaused,
   isBookmarked,
+  isInReadingList,
   canGoBack,
   canGoForward,
   bookmarksBarVisible,
+  showHomeButton = true,
+  showDownloadsButton = true,
   bookmarks,
+  history,
+  customSearchShortcuts = [],
   splitActive,
   readerMode,
   activeProfile,
+  extensions = [],
+  downloads = [],
+  vaultUnlocked = false,
+  vaultMatchCount = 0,
   activePopover,
   accentColor,
   inputRef,
   onAddressChange,
   onSubmitAddress,
+  onSelectTab,
   onGoBack,
   onGoForward,
   onReload,
   onGoHome,
   onToggleBookmark,
+  onSaveToReadingList,
   onToggleSplit,
   onToggleReaderMode,
   onTogglePopover,
   onOpenFind,
   onNavigateBookmark,
+  onReorderBookmark,
+  onBookmarkContextMenu,
+  onAddBookmarkFromBar,
 }: OmniboxBarProps) {
+  const [focused, setFocused] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [draggingBookmarkId, setDraggingBookmarkId] = useState<string | null>(null);
+  const [openFolder, setOpenFolder] = useState<{ name: string; left: number; top: number } | null>(
+    null
+  );
+
+  const suggestions = useMemo(
+    () =>
+      focused
+        ? buildOmniboxSuggestions(
+            addressValue,
+            tabs,
+            bookmarks,
+            history,
+            searchEngine,
+            customSearchShortcuts
+          )
+        : [],
+    [focused, addressValue, tabs, bookmarks, history, searchEngine, customSearchShortcuts]
+  );
+
+  const handleTriggerPopover = (
+    popover: Exclude<ActivePopover, null>,
+    target: HTMLElement
+  ) => {
+    const r = target.getBoundingClientRect();
+    onTogglePopover(popover, {
+      top: r.top,
+      left: r.left,
+      right: r.right,
+      bottom: r.bottom,
+    });
+  };
+
+  const commitSuggestion = (index: number) => {
+    const sug = suggestions[index];
+    if (!sug) return;
+    if (sug.kind === 'bang' && sug.url.endsWith(' ')) {
+      onAddressChange(sug.url);
+      setHighlightedIndex(-1);
+      inputRef.current?.focus();
+      return;
+    }
+    setFocused(false);
+    setHighlightedIndex(-1);
+    inputRef.current?.blur();
+    if (sug.kind === 'tab' && sug.tabId) {
+      onSelectTab(sug.tabId);
+      return;
+    }
+    onSubmitAddress(sug.url);
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (highlightedIndex >= 0 && suggestions[highlightedIndex]) {
+      commitSuggestion(highlightedIndex);
+      return;
+    }
+    setFocused(false);
+    setHighlightedIndex(-1);
     onSubmitAddress(addressValue);
     inputRef.current?.blur();
   };
@@ -95,18 +217,20 @@ export function OmniboxBar({
   const isInternal = !activeTab || activeTab.isInternal;
   const secure = activeTab ? isSecureUrl(activeTab.url) : false;
   const zoomPercent = Math.round((activeTab?.zoomLevel ?? 1) * 100);
+  const shieldsActive = adblockEnabled && !siteShieldsPaused;
+  const tabBlocked = activeTab?.blockedCount ?? 0;
 
   return (
-    <div className="relative shrink-0 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-toolbar)]">
+    <div className="relative z-20 shrink-0 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-toolbar)]">
       {/* Main Brave/Chrome Navigation Toolbar */}
       <div className="relative flex h-11 items-center gap-1.5 px-2.5">
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={onGoBack}
             disabled={!canGoBack}
             aria-label="Back"
-            title="Back"
+            title="Back (Alt+Left)"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -116,7 +240,7 @@ export function OmniboxBar({
             onClick={onGoForward}
             disabled={!canGoForward}
             aria-label="Forward"
-            title="Forward"
+            title="Forward (Alt+Right)"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -125,7 +249,7 @@ export function OmniboxBar({
             type="button"
             onClick={onReload}
             aria-label="Reload page"
-            title="Reload (Ctrl+R)"
+            title="Reload (Ctrl+R / F5)"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
           >
             <RotateCw
@@ -133,141 +257,400 @@ export function OmniboxBar({
               aria-hidden="true"
             />
           </button>
-          <button
-            type="button"
-            onClick={onGoHome}
-            aria-label="Home"
-            title="Home"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-          >
-            <Home className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {showHomeButton && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              aria-label="Home"
+              title="Home"
+              className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+            >
+              <Home className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
-        {/* Chrome/Brave Pill-Shaped Omnibox */}
-        <form
-          onSubmit={handleSubmit}
-          className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full border bg-[var(--diynosk-omnibox)] px-2 transition-colors ${
-            activeTab?.isPrivate
-              ? 'border-[#8B5CF6]/45 focus-within:border-[#8B5CF6]'
-              : 'border-transparent focus-within:border-[var(--diynosk-accent)]'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => onTogglePopover('site-info')}
-            aria-label="Site information and permissions"
-            aria-expanded={activePopover === 'site-info'}
-            title="View site information & permissions"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-          >
-            {activeTab?.isPrivate ? (
-              <EyeOff className="h-3.5 w-3.5 text-[#A78BFA]" aria-hidden="true" />
-            ) : isInternal ? (
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : secure ? (
-              <Lock className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-            ) : (
-              <ShieldAlert className="h-3.5 w-3.5 text-[#F59E0B]" aria-hidden="true" />
-            )}
-          </button>
-
-          <label htmlFor="diynosk-omnibox" className="sr-only">
-            Search or enter web address
-          </label>
-          <input
-            ref={inputRef}
-            id="diynosk-omnibox"
-            type="text"
-            value={addressValue}
-            onChange={(e) => onAddressChange(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            placeholder={
+        {/* Chrome/Brave Pill-Shaped Omnibox with Live Autocomplete */}
+        <div className="relative min-w-0 flex-1">
+          <form
+            onSubmit={handleSubmit}
+            className={`flex h-8 w-full items-center gap-1.5 rounded-full border bg-[var(--diynosk-omnibox)] px-2 transition-colors ${
               activeTab?.isPrivate
-                ? 'Private browsing · history & cookies stay unrecorded'
-                : 'Search web or type a URL'
-            }
-            spellCheck={false}
-            autoComplete="off"
-            className="w-full min-w-0 bg-transparent text-[13px] text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
-          />
+                ? 'border-[#8B5CF6]/45 focus-within:border-[#8B5CF6]'
+                : focused
+                  ? 'border-[var(--diynosk-accent)] bg-[var(--diynosk-surface-elevated)]'
+                  : 'border-transparent'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={(e) => handleTriggerPopover('site-info', e.currentTarget)}
+              aria-label="Site information and permissions"
+              aria-expanded={activePopover === 'site-info'}
+              title="View site information & permissions"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+            >
+              {activeTab?.isPrivate ? (
+                <EyeOff className="h-3.5 w-3.5 text-[#A78BFA]" aria-hidden="true" />
+              ) : isInternal ? (
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : secure ? (
+                <Lock className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5 text-[#F59E0B]" aria-hidden="true" />
+              )}
+            </button>
 
-          <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
-            {zoomPercent !== 100 && (
-              <button
-                type="button"
-                onClick={() => onTogglePopover('zoom')}
-                aria-label={`Page zoom ${zoomPercent}%`}
-                title="Adjust page zoom (Ctrl+0 to reset)"
-                className="font-mono-tabular rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
-              >
-                {zoomPercent}%
-              </button>
-            )}
+            <label htmlFor="diynosk-omnibox" className="sr-only">
+              Search or enter web address
+            </label>
+            <input
+              ref={inputRef}
+              id="diynosk-omnibox"
+              type="text"
+              role="combobox"
+              aria-expanded={focused && suggestions.length > 0}
+              aria-autocomplete="list"
+              value={addressValue}
+              onChange={(e) => {
+                onAddressChange(e.target.value);
+                setHighlightedIndex(-1);
+              }}
+              onFocus={(e) => {
+                setFocused(true);
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                // Delay close so mouse click on a suggestion registers cleanly
+                window.setTimeout(() => {
+                  setFocused(false);
+                  setHighlightedIndex(-1);
+                }, 140);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' && suggestions.length > 0) {
+                  e.preventDefault();
+                  setHighlightedIndex((prev) =>
+                    prev + 1 >= suggestions.length ? 0 : prev + 1
+                  );
+                } else if (e.key === 'ArrowUp' && suggestions.length > 0) {
+                  e.preventDefault();
+                  setHighlightedIndex((prev) =>
+                    prev <= 0 ? suggestions.length - 1 : prev - 1
+                  );
+                } else if (e.key === 'Escape') {
+                  setFocused(false);
+                  setHighlightedIndex(-1);
+                  inputRef.current?.blur();
+                }
+              }}
+              placeholder={
+                activeTab?.isPrivate
+                  ? 'Private tab · search or type a URL'
+                  : 'Search web or type a URL'
+              }
+              spellCheck={false}
+              autoComplete="off"
+              className="w-full min-w-0 bg-transparent text-[13px] text-[var(--diynosk-text)] placeholder:text-[var(--diynosk-muted)] focus:outline-none"
+            />
 
-            {!isInternal && (
-              <button
-                type="button"
-                onClick={onToggleReaderMode}
-                aria-label={readerMode ? 'Exit reader mode' : 'Enter reader mode'}
-                aria-pressed={readerMode}
-                title="Toggle Reader Mode"
-                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
-                  readerMode
-                    ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
-                    : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
-                }`}
-              >
-                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
+              {zoomPercent !== 100 && (
+                <button
+                  type="button"
+                  onClick={(e) => handleTriggerPopover('zoom', e.currentTarget)}
+                  aria-label={`Page zoom ${zoomPercent}%`}
+                  title="Adjust page zoom (Ctrl+0 to reset)"
+                  className="font-mono-tabular rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
+                >
+                  {zoomPercent}%
+                </button>
+              )}
 
-            {!isInternal && (
-              <button
-                type="button"
-                onClick={onToggleBookmark}
-                aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-                aria-pressed={isBookmarked}
-                title="Bookmark (Ctrl+D)"
-                className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-              >
-                <Star
-                  className="h-3.5 w-3.5"
-                  style={isBookmarked ? { color: accentColor, fill: accentColor } : undefined}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-          </div>
-        </form>
+              {!isInternal && (
+                <button
+                  type="button"
+                  onClick={onSaveToReadingList}
+                  aria-label={isInReadingList ? 'Saved in reading list' : 'Save to reading list'}
+                  aria-pressed={isInReadingList}
+                  title="Save to Reading List"
+                  className="hidden sm:flex h-6 w-6 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                >
+                  <BookMarked
+                    className="h-3.5 w-3.5"
+                    style={isInReadingList ? { color: accentColor } : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
 
-        {/* Brave Shields + Split View + Find + Profile + Chromium 3-Dot Menu */}
-        <div className="flex items-center gap-0.5 shrink-0">
+              {!isInternal && (
+                <button
+                  type="button"
+                  onClick={onToggleReaderMode}
+                  aria-label={readerMode ? 'Exit reader mode' : 'Enter reader mode'}
+                  aria-pressed={readerMode}
+                  title="Toggle Reader Mode"
+                  className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+                    readerMode
+                      ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                      : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+
+              {!isInternal && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onToggleBookmark({
+                      top: r.top,
+                      left: r.left,
+                      right: r.right,
+                      bottom: r.bottom,
+                    });
+                  }}
+                  aria-label={isBookmarked ? 'Edit bookmark' : 'Bookmark this page'}
+                  aria-pressed={isBookmarked}
+                  title="Bookmark (Ctrl+D)"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                >
+                  <Star
+                    className="h-3.5 w-3.5"
+                    style={isBookmarked ? { color: accentColor, fill: accentColor } : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+            </div>
+          </form>
+
+          {/* Chrome/Brave Autocomplete Suggestions Dropdown */}
+          {focused && suggestions.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Address bar suggestions"
+              className="absolute inset-x-0 top-[calc(100%+4px)] z-50 overflow-hidden rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-1.5 shadow-2xl"
+            >
+              {suggestions.map((sug, index) => {
+                const selected = index === highlightedIndex;
+                return (
+                  <button
+                    key={sug.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commitSuggestion(index);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                      selected
+                        ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                        : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                    }`}
+                  >
+                    {(sug.kind === 'search' || sug.kind === 'bang') && (
+                      <Search
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={sug.kind === 'bang' ? { color: accentColor } : undefined}
+                      />
+                    )}
+                    {sug.kind === 'url' && <Globe className="h-3.5 w-3.5 shrink-0" />}
+                    {sug.kind === 'tab' && (
+                      <ArrowRight
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: accentColor }}
+                      />
+                    )}
+                    {sug.kind === 'bookmark' && (
+                      <Bookmark
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: accentColor }}
+                      />
+                    )}
+                    {sug.kind === 'history' && <History className="h-3.5 w-3.5 shrink-0" />}
+                    <span className="min-w-0 truncate font-medium text-[var(--diynosk-text)]">
+                      {sug.title}
+                    </span>
+                    <span className="ml-auto shrink-0 truncate pl-3 text-[11px] text-[var(--diynosk-muted)]">
+                      {sug.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Brave Shields (per-tab count) + Split + Find + Profile + 3-Dot Menu */}
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
-            onClick={() => onTogglePopover('shields')}
+            onClick={(e) => handleTriggerPopover('shields', e.currentTarget)}
             aria-expanded={activePopover === 'shields'}
             aria-label={
-              adblockEnabled
-                ? `Diynosk Shields active, ${totalBlocked} blocked`
-                : 'Diynosk Shields off'
+              shieldsActive
+                ? `Diynosk Shields active, ${tabBlocked} blocked on this page`
+                : siteShieldsPaused
+                  ? 'Diynosk Shields paused for this site'
+                  : 'Diynosk Shields off'
             }
             title="Diynosk Shields (Ads, Trackers & Fingerprinting)"
-            className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors ${
               activePopover === 'shields'
                 ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
                 : 'text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]'
             }`}
           >
-            {adblockEnabled ? (
+            {shieldsActive ? (
               <Shield className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
             ) : (
               <ShieldOff className="h-4 w-4 text-[var(--diynosk-muted)]" aria-hidden="true" />
             )}
-            <span className="font-mono-tabular text-[11px]">
-              {adblockEnabled ? totalBlocked : 'Off'}
-            </span>
+            {shieldsActive ? (
+              tabBlocked > 0 && (
+                <span className="font-mono-tabular text-[11px]">{tabBlocked}</span>
+              )
+            ) : (
+              <span className="text-[11px] text-[var(--diynosk-muted)]">Off</span>
+            )}
           </button>
+
+          {extensions
+            .filter((ext) => ext.pinned && ext.enabled)
+            .slice(0, 3)
+            .map((ext) => (
+              <button
+                key={ext.id}
+                type="button"
+                onClick={(e) => handleTriggerPopover('extensions', e.currentTarget)}
+                aria-label={`${ext.name} (active extension)`}
+                title={`${ext.name} v${ext.version} — Active`}
+                className="hidden lg:flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-white transition-transform hover:scale-105"
+                style={{ backgroundColor: ext.accent }}
+              >
+                {ext.name.trim().charAt(0).toUpperCase() || 'E'}
+              </button>
+            ))}
+
+          <button
+            type="button"
+            onClick={(e) => handleTriggerPopover('extensions', e.currentTarget)}
+            aria-label="Extensions"
+            aria-expanded={activePopover === 'extensions'}
+            title="Extensions"
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+              activePopover === 'extensions'
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => handleTriggerPopover('passwords', e.currentTarget)}
+            aria-label={
+              vaultMatchCount > 0
+                ? `Password vault (${vaultMatchCount} matching logins)`
+                : vaultUnlocked
+                  ? 'Password vault (unlocked)'
+                  : 'Password vault'
+            }
+            aria-expanded={activePopover === 'passwords'}
+            title="Password Vault (Ctrl+Shift+P)"
+            className={`relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-full transition-colors ${
+              vaultMatchCount > 0 ? 'px-2' : 'w-8'
+            } ${
+              activePopover === 'passwords'
+                ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            <KeyRound
+              className="h-3.5 w-3.5"
+              style={vaultMatchCount > 0 || vaultUnlocked ? { color: accentColor } : undefined}
+              aria-hidden="true"
+            />
+            {vaultMatchCount > 0 && (
+              <span className="font-mono-tabular text-[11px] font-medium text-[var(--diynosk-text)]">
+                {vaultMatchCount}
+              </span>
+            )}
+          </button>
+
+          {(() => {
+            const activeDownloads = downloads.filter((d) => d.status === 'downloading');
+            if (!showDownloadsButton && activeDownloads.length === 0) {
+              return null;
+            }
+            const avgPct =
+              activeDownloads.length > 0
+                ? Math.round(
+                    activeDownloads.reduce((s, d) => s + getDownloadProgressPercent(d), 0) /
+                      activeDownloads.length
+                  )
+                : 0;
+            const ringCirc = 2 * Math.PI * 11;
+            const dashOffset = ringCirc * (1 - avgPct / 100);
+            return (
+              <button
+                type="button"
+                onClick={(e) => handleTriggerPopover('downloads', e.currentTarget)}
+                aria-label={
+                  activeDownloads.length > 0
+                    ? `Downloads (${activeDownloads.length} active, ${avgPct}%)`
+                    : 'Downloads'
+                }
+                aria-expanded={activePopover === 'downloads'}
+                title="Downloads (Ctrl+J)"
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  activePopover === 'downloads'
+                    ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                    : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                }`}
+              >
+                {activeDownloads.length > 0 && (
+                  <svg
+                    className="pointer-events-none absolute inset-0 h-8 w-8 -rotate-90"
+                    viewBox="0 0 28 28"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="11"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.2"
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="11"
+                      fill="none"
+                      stroke={accentColor}
+                      strokeWidth="2"
+                      strokeDasharray={ringCirc}
+                      strokeDashoffset={dashOffset}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                )}
+                <Download
+                  className="h-3.5 w-3.5"
+                  style={activeDownloads.length > 0 ? { color: accentColor } : undefined}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })()}
 
           <button
             type="button"
@@ -275,7 +658,7 @@ export function OmniboxBar({
             aria-label={splitActive ? 'Close split view' : 'Open split view'}
             aria-pressed={splitActive}
             title="Split View (Ctrl+\)"
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+            className={`hidden md:flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
               splitActive
                 ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
                 : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
@@ -296,23 +679,23 @@ export function OmniboxBar({
 
           <button
             type="button"
-            onClick={() => onTogglePopover('profile')}
+            onClick={(e) => handleTriggerPopover('profile', e.currentTarget)}
             aria-label={`Profile ${activeProfile}`}
             aria-expanded={activePopover === 'profile'}
             title={`Active identity: ${activeProfile}`}
-            className={`flex h-8 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors ${
               activePopover === 'profile'
                 ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
                 : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
             }`}
           >
             <User className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden md:inline text-[11px]">{activeProfile}</span>
+            <span className="hidden lg:inline text-[11px]">{activeProfile}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => onTogglePopover('menu')}
+            onClick={(e) => handleTriggerPopover('menu', e.currentTarget)}
             aria-label="Browser menu"
             aria-expanded={activePopover === 'menu'}
             title="Customize and control Diynosk"
@@ -340,32 +723,190 @@ export function OmniboxBar({
         )}
       </div>
 
-      {/* Chromium-style Bookmarks Bar */}
-      {bookmarksBarVisible && (
-        <nav
-          aria-label="Bookmarks bar"
-          className="diynosk-scroll flex h-8 items-center gap-1 overflow-x-auto border-t border-[var(--diynosk-border)] px-3 text-xs"
-        >
-          {bookmarks.length === 0 ? (
-            <span className="text-[11px] text-[var(--diynosk-muted)]">
-              Bookmarks bar empty — press Ctrl+D to bookmark any site
-            </span>
-          ) : (
-            bookmarks.slice(0, 12).map((bm) => (
+      {/* Chromium / Brave Bookmarks Bar with Folders, Reorder, Context Menu & Inline Add */}
+      {bookmarksBarVisible && (() => {
+        const rootBookmarks = bookmarks.filter((bm) => !bm.folder?.trim());
+        const folderMap = new Map<string, BookmarkItem[]>();
+        for (const bm of bookmarks) {
+          const fname = bm.folder?.trim();
+          if (!fname) continue;
+          const list = folderMap.get(fname) ?? [];
+          list.push(bm);
+          folderMap.set(fname, list);
+        }
+        const folders = [...folderMap.entries()];
+
+        return (
+          <nav
+            aria-label="Bookmarks bar"
+            className="diynosk-scroll relative flex h-8 items-center gap-1 overflow-x-auto border-t border-[var(--diynosk-border)] px-3 text-xs"
+          >
+            {folders.map(([folderName, items]) => (
+              <button
+                key={`folder-${folderName}`}
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setOpenFolder((prev) =>
+                    prev?.name === folderName
+                      ? null
+                      : { name: folderName, left: r.left, top: r.bottom + 4 }
+                  );
+                }}
+                aria-expanded={openFolder?.name === folderName}
+                className={`flex h-6 max-w-[160px] shrink-0 items-center gap-1.5 rounded-md px-2 transition-colors ${
+                  openFolder?.name === folderName
+                    ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+                    : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                }`}
+              >
+                <Folder
+                  className="h-3 w-3 shrink-0"
+                  style={{ color: accentColor }}
+                  aria-hidden="true"
+                />
+                <span className="truncate font-medium">{folderName}</span>
+                <span className="font-mono-tabular text-[10px] opacity-65">
+                  {items.length}
+                </span>
+              </button>
+            ))}
+
+            {rootBookmarks.length === 0 && folders.length === 0 && (
+              <span className="text-[11px] text-[var(--diynosk-muted)]">
+                Press Ctrl+D or click + to add bookmarks
+              </span>
+            )}
+
+            {rootBookmarks.slice(0, 18).map((bm) => (
               <button
                 key={bm.id}
                 type="button"
-                onClick={() => onNavigateBookmark(bm.url)}
-                title={`${bm.title} — ${getDisplayHost(bm.url)}`}
-                className="flex h-6 max-w-[160px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                draggable={Boolean(onReorderBookmark)}
+                onDragStart={(e) => {
+                  setDraggingBookmarkId(bm.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', bm.id);
+                }}
+                onDragOver={(e) => {
+                  if (draggingBookmarkId && draggingBookmarkId !== bm.id) {
+                    e.preventDefault();
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const src = draggingBookmarkId || e.dataTransfer.getData('text/plain');
+                  if (src && src !== bm.id && onReorderBookmark) {
+                    onReorderBookmark(src, bm.id);
+                  }
+                  setDraggingBookmarkId(null);
+                }}
+                onDragEnd={() => setDraggingBookmarkId(null)}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    onNavigateBookmark(bm.url, true);
+                  } else {
+                    onNavigateBookmark(bm.url, false);
+                  }
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onNavigateBookmark(bm.url, true);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onBookmarkContextMenu?.(bm, e.clientX, e.clientY);
+                }}
+                title={`${bm.title} — ${getDisplayHost(bm.url)} (Middle-click for new tab, right-click for options)`}
+                className="flex h-6 max-w-[164px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
               >
-                <Star className="h-3 w-3 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                <Star
+                  className="h-3 w-3 shrink-0"
+                  style={{ color: accentColor }}
+                  aria-hidden="true"
+                />
                 <span className="truncate">{bm.title}</span>
               </button>
-            ))
-          )}
-        </nav>
-      )}
+            ))}
+
+            {onAddBookmarkFromBar && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  onAddBookmarkFromBar({
+                    top: r.top,
+                    left: r.left,
+                    right: r.right,
+                    bottom: r.bottom,
+                  });
+                }}
+                aria-label="Add bookmark to bar"
+                title="Add bookmark"
+                className="ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {openFolder && (
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setOpenFolder(null)}
+              >
+                <div
+                  role="menu"
+                  aria-label={`Folder ${openFolder.name}`}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    top: Math.min(openFolder.top, window.innerHeight - 160),
+                    left: Math.max(8, Math.min(openFolder.left, window.innerWidth - 248)),
+                  }}
+                  className="fixed w-60 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-1.5 shadow-2xl"
+                >
+                  {(folderMap.get(openFolder.name) ?? []).map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        onNavigateBookmark(bm.url, e.ctrlKey || e.metaKey);
+                        setOpenFolder(null);
+                      }}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onNavigateBookmark(bm.url, true);
+                          setOpenFolder(null);
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setOpenFolder(null);
+                        onBookmarkContextMenu?.(bm, e.clientX, e.clientY);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--diynosk-hover)]"
+                    >
+                      <Star
+                        className="h-3 w-3 shrink-0"
+                        style={{ color: accentColor }}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[var(--diynosk-text)]">
+                        {bm.title}
+                      </span>
+                      <span className="truncate text-[10px] text-[var(--diynosk-muted)]">
+                        {getDisplayHost(bm.url)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </nav>
+        );
+      })()}
     </div>
   );
 }

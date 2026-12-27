@@ -4,16 +4,16 @@
   "version": "0.1.0",
   "identifier": "com.diynosk.browser",
   "build": {
-    "beforeDevCommand": "bun run dev",
+    "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "bun run build",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' ipc: http://ipc.localhost https:;"
+      "csp": "default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https: http:; script-src 'self'"
     }
   },
   "bundle": {
@@ -21,31 +21,21 @@
     "targets": ["nsis", "msi"],
     "createUpdaterArtifacts": true,
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "publisher": "Diynosk Team",
-    "shortDescription": "Fast, minimal, memory-conscious Windows desktop browser",
     "windows": {
-      "wix": {
-        "language": "en-US"
-      },
-      "nsis": {
-        "installMode": "currentUser"
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
       }
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVBODU5NjZFQkZGMzIzOEYKUldTUEkvTy9icGFGNnFiM3dCRGxMd21LcmxIb1dmQTZNYjExQ0MyOWlEQ3A3bVhOZ0pZSnFoeVEK",
+      "active": true,
+      "pubkey": "REPLACE_WITH_MINISIGN_PUBLIC_KEY",
       "endpoints": [
         "https://github.com/YOUR_GITHUB_USER/diynosk-browser/releases/latest/download/latest.json"
-      ],
-      "windows": {
-        "installMode": "passive"
-      }
+      ]
     }
   }
 }

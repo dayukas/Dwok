@@ -14,6 +14,19 @@ import {
   UpdateCheckState,
 } from '../types/browser';
 import { APP_VERSION } from '../utils/browserState';
+import type {
+  VaultEntryInput,
+  VaultEntryMetadata,
+  VaultImportResult,
+  VaultStatus,
+} from '../utils/passwordVault';
+
+export type {
+  VaultEntryInput,
+  VaultEntryMetadata,
+  VaultImportResult,
+  VaultStatus,
+};
 
 declare global {
   interface Window {
@@ -46,7 +59,8 @@ export const desktopBridge = {
   createTab: (url?: string, isPrivate?: boolean) =>
     tauriInvoke<TabMeta>('create_tab', { url: url ?? NEWTAB_URL, isPrivate: Boolean(isPrivate) }),
   closeTab: (tabId: string) => tauriInvoke<void>('close_tab', { tabId }),
-  restoreClosedTab: () => tauriInvoke<TabMeta | null>('restore_closed_tab'),
+  restoreClosedTab: (index?: number) =>
+    tauriInvoke<TabMeta | null>('restore_closed_tab', { index }),
   switchTab: (tabId: string) => tauriInvoke<void>('switch_tab', { tabId }),
   togglePinTab: (tabId: string) => tauriInvoke<void>('toggle_pin_tab', { tabId }),
   toggleMuteTab: (tabId: string) => tauriInvoke<void>('toggle_mute_tab', { tabId }),
@@ -58,6 +72,7 @@ export const desktopBridge = {
   goForward: (tabId: string) => tauriInvoke<void>('tab_go_forward', { tabId }),
   reload: (tabId: string) => tauriInvoke<void>('tab_reload', { tabId }),
   goHome: (tabId: string) => tauriInvoke<void>('tab_go_home', { tabId }),
+  printTab: (tabId: string) => tauriInvoke<void>('tab_print', { tabId }),
   findInPage: (tabId: string, query: string, backwards?: boolean) =>
     tauriInvoke<void>('find_in_page', { tabId, query, backwards: Boolean(backwards) }),
   applyReaderMode: (tabId: string, enabled: boolean) =>
@@ -87,6 +102,26 @@ export const desktopBridge = {
   updateSettings: (settings: BrowserSettings) =>
     tauriInvoke<BrowserStore>('update_settings', { settings }),
   clearDownloads: () => tauriInvoke<void>('clear_downloads'),
+  addUnpackedExtension: (folderPath: string) =>
+    tauriInvoke<BrowserStore>('add_unpacked_extension', { folderPath }),
+  toggleExtension: (id: string) => tauriInvoke<BrowserStore>('toggle_extension', { id }),
+  toggleExtensionPin: (id: string) => tauriInvoke<BrowserStore>('toggle_extension_pin', { id }),
+  removeExtension: (id: string) => tauriInvoke<BrowserStore>('remove_extension', { id }),
+  removeDownload: (id: string) => tauriInvoke<void>('remove_download', { id }),
+  updateDownloadStatus: (id: string, status: string) =>
+    tauriInvoke<void>('update_download_status', { id, status }),
+  installChromeExtension: (input: string, displayName?: string) =>
+    tauriInvoke<BrowserStore>('install_chrome_extension', { input, displayName }),
+  vaultStatus: () => tauriInvoke<VaultStatus>('vault_status'),
+  vaultListMetadata: (query?: string, matchUrl?: string) =>
+    tauriInvoke<VaultEntryMetadata[]>('vault_list_metadata', { query, matchUrl }),
+  vaultSaveEntry: (entry: VaultEntryInput) =>
+    tauriInvoke<VaultEntryMetadata>('vault_save_entry', { entry }),
+  vaultDeleteEntry: (id: string) => tauriInvoke<boolean>('vault_delete_entry', { id }),
+  vaultRevealPassword: (id: string) => tauriInvoke<string>('vault_reveal_password', { id }),
+  vaultImportCsv: (rawCsv: string) =>
+    tauriInvoke<VaultImportResult>('vault_import_csv', { rawCsv }),
+  vaultWipe: () => tauriInvoke<void>('vault_wipe'),
   minimizeWindow: () => tauriInvoke<void>('win_minimize'),
   toggleMaximizeWindow: () => tauriInvoke<void>('win_toggle_maximize'),
   closeWindow: () => tauriInvoke<void>('win_close'),

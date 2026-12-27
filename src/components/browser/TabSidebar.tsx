@@ -1,10 +1,25 @@
-import { Bookmark, Cpu, Download, EyeOff, History, Plus, Settings, Volume2, VolumeX, X } from 'lucide-react';
-import { DrawerTab, TabMeta } from '../../types/browser';
-import { sortTabsPinnedFirst } from '../../utils/browserState';
+import { useState } from 'react';
+import {
+  Bookmark,
+  BookMarked,
+  Cpu,
+  Download,
+  EyeOff,
+  History,
+  Pin,
+  Plus,
+  Settings,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { DrawerTab, TabGroup, TabMeta } from '../../types/browser';
+import { sortTabsPinnedFirst, TAB_GROUP_COLORS } from '../../utils/browserState';
 import { TabIcon } from './TabIcon';
 
 interface TabSidebarProps {
   tabs: TabMeta[];
+  groups: TabGroup[];
   activeTabId: string | null;
   activeDrawer: DrawerTab;
   accentColor: string;
@@ -12,12 +27,15 @@ interface TabSidebarProps {
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onToggleMuteTab: (id: string) => void;
+  onReorderTab: (sourceId: string, targetId: string) => void;
+  onTabContextMenu: (tabId: string, x: number, y: number) => void;
   onNewTab: (isPrivate?: boolean) => void;
   onOpenDrawer: (drawer: DrawerTab) => void;
 }
 
 export function TabSidebar({
   tabs,
+  groups,
   activeTabId,
   activeDrawer,
   accentColor,
@@ -25,15 +43,20 @@ export function TabSidebar({
   onSelectTab,
   onCloseTab,
   onToggleMuteTab,
+  onReorderTab,
+  onTabContextMenu,
   onNewTab,
   onOpenDrawer,
 }: TabSidebarProps) {
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const orderedTabs = sortTabsPinnedFirst(tabs);
+  const groupMap = new Map(groups.map((g) => [g.id, g]));
 
   return (
     <aside
       aria-label="Tab sidebar"
-      className="flex h-full w-[228px] shrink-0 flex-col border-r border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] p-2.5 text-[var(--diynosk-text)]"
+      className="flex h-full w-[232px] shrink-0 flex-col border-r border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] p-2.5 text-[var(--diynosk-text)]"
     >
       <div className="flex gap-1.5">
         <button
@@ -67,26 +90,67 @@ export function TabSidebar({
       >
         {orderedTabs.map((tab) => {
           const isActive = tab.id === activeTabId;
+          const grp = tab.groupId ? groupMap.get(tab.groupId) : undefined;
           return (
             <div
               key={tab.id}
               role="tab"
               aria-selected={isActive}
+              draggable
+              onDragStart={() => setDragTabId(tab.id)}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragTabId && dragTabId !== tab.id) setDragOverTabId(tab.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverTabId === tab.id) setDragOverTabId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragTabId && dragTabId !== tab.id) {
+                  onReorderTab(dragTabId, tab.id);
+                }
+                setDragTabId(null);
+                setDragOverTabId(null);
+              }}
+              onDragEnd={() => {
+                setDragTabId(null);
+                setDragOverTabId(null);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onTabContextMenu(tab.id, e.clientX, e.clientY);
+              }}
               className={`group flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors ${
                 isActive
                   ? 'bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] ring-1 ring-[var(--diynosk-border)]'
                   : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+              } ${tab.isSleeping && !isActive ? 'opacity-60' : ''} ${
+                dragOverTabId === tab.id
+                  ? 'ring-1 ring-[var(--diynosk-accent)]'
+                  : ''
               }`}
             >
               <button
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none"
               >
+                {grp && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    title={grp.name}
+                    style={{ backgroundColor: TAB_GROUP_COLORS[grp.color].hex }}
+                  />
+                )}
                 <TabIcon tab={tab} accentColor={accentColor} />
-                <span className="truncate font-medium">
-                  {tab.isPinned ? `Pinned · ${tab.title}` : tab.title}
-                </span>
+                <span className="truncate font-medium">{tab.title}</span>
+                {tab.isPinned && (
+                  <Pin
+                    className="h-3 w-3 shrink-0 text-[var(--diynosk-muted)]"
+                    aria-label="Pinned"
+                  />
+                )}
               </button>
 
               {!tab.isInternal && (
@@ -129,7 +193,7 @@ export function TabSidebar({
         })}
       </div>
 
-      <div className="mt-2 grid grid-cols-5 gap-1 border-t border-[var(--diynosk-border)] pt-2.5">
+      <div className="mt-2 grid grid-cols-6 gap-0.5 border-t border-[var(--diynosk-border)] pt-2.5">
         <button
           type="button"
           onClick={() => onOpenDrawer(activeDrawer === 'bookmarks' ? null : 'bookmarks')}
@@ -143,6 +207,23 @@ export function TabSidebar({
           }`}
         >
           <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onOpenDrawer(activeDrawer === 'reading-list' ? null : 'reading-list')
+          }
+          aria-label="Reading list"
+          aria-pressed={activeDrawer === 'reading-list'}
+          title="Reading List"
+          className={`flex h-8 items-center justify-center rounded-md transition-colors ${
+            activeDrawer === 'reading-list'
+              ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
+              : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+          }`}
+        >
+          <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
         <button
@@ -165,7 +246,7 @@ export function TabSidebar({
           onClick={() => onOpenDrawer(activeDrawer === 'downloads' ? null : 'downloads')}
           aria-label={`Downloads${downloadsCount > 0 ? ` (${downloadsCount})` : ''}`}
           aria-pressed={activeDrawer === 'downloads'}
-          title="Downloads"
+          title="Downloads (Ctrl+J)"
           className={`flex h-8 items-center justify-center gap-0.5 rounded-md transition-colors ${
             activeDrawer === 'downloads'
               ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
@@ -181,9 +262,9 @@ export function TabSidebar({
         <button
           type="button"
           onClick={() => onOpenDrawer(activeDrawer === 'devtools' ? null : 'devtools')}
-          aria-label="Engine inspector"
+          aria-label="Privacy inspector"
           aria-pressed={activeDrawer === 'devtools'}
-          title="Engine & Privacy Inspector (F12)"
+          title="Privacy & Shields Inspector (F12)"
           className={`flex h-8 items-center justify-center rounded-md transition-colors ${
             activeDrawer === 'devtools'
               ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'

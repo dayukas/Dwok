@@ -1,4 +1,4 @@
-import { NEWTAB_URL, SearchEngineId } from '../types/browser';
+import { NEWTAB_URL, SearchEngineId, SearchShortcut } from '../types/browser';
 
 export interface SearchEngineOption {
   id: SearchEngineId;
@@ -8,6 +8,12 @@ export interface SearchEngineOption {
 }
 
 export const SEARCH_ENGINES: SearchEngineOption[] = [
+  {
+    id: 'brave',
+    label: 'Brave Search',
+    searchTemplate: 'https://search.brave.com/search?q=',
+    homeUrl: 'https://search.brave.com/',
+  },
   {
     id: 'duckduckgo',
     label: 'DuckDuckGo',
@@ -21,12 +27,6 @@ export const SEARCH_ENGINES: SearchEngineOption[] = [
     homeUrl: 'https://www.google.com/',
   },
   {
-    id: 'brave',
-    label: 'Brave Search',
-    searchTemplate: 'https://search.brave.com/search?q=',
-    homeUrl: 'https://search.brave.com/',
-  },
-  {
     id: 'kagi',
     label: 'Kagi',
     searchTemplate: 'https://kagi.com/search?q=',
@@ -34,7 +34,35 @@ export const SEARCH_ENGINES: SearchEngineOption[] = [
   },
 ];
 
+export const BUILTIN_SEARCH_BANGS: readonly SearchShortcut[] = [
+  { id: 'bang-g', keyword: '!g', label: 'Google', templateUrl: 'https://www.google.com/search?q=' },
+  { id: 'bang-d', keyword: '!d', label: 'DuckDuckGo', templateUrl: 'https://duckduckgo.com/?q=' },
+  { id: 'bang-b', keyword: '!b', label: 'Brave Search', templateUrl: 'https://search.brave.com/search?q=' },
+  { id: 'bang-k', keyword: '!k', label: 'Kagi', templateUrl: 'https://kagi.com/search?q=' },
+  { id: 'bang-gh', keyword: '!gh', label: 'GitHub', templateUrl: 'https://github.com/search?q=' },
+  { id: 'bang-mdn', keyword: '!mdn', label: 'MDN Web Docs', templateUrl: 'https://developer.mozilla.org/en-US/search?q=' },
+  { id: 'bang-rs', keyword: '!rs', label: 'Rust Std Docs', templateUrl: 'https://doc.rust-lang.org/std/?search=' },
+  { id: 'bang-cr', keyword: '!cr', label: 'Crates.io', templateUrl: 'https://crates.io/search?q=' },
+  { id: 'bang-w', keyword: '!w', label: 'Wikipedia', templateUrl: 'https://en.wikipedia.org/w/index.php?search=' },
+];
+
 const BLOCKED_SCHEMES = ['javascript:', 'data:', 'vbscript:', 'file:'];
+
+const TRACKING_PARAM_EXACT = new Set([
+  'fbclid',
+  'gclid',
+  'dclid',
+  'msclkid',
+  'mc_eid',
+  'mc_cid',
+  'ref_src',
+  'igshid',
+  'yclid',
+  '_hsenc',
+  '_hsmi',
+  'vero_id',
+  'mkt_tok',
+]);
 
 export function buildSearchUrl(query: string, engineId: SearchEngineId): string {
   const engine =
@@ -61,6 +89,41 @@ export function maybeUpgradeHttps(rawUrl: string, enabled: boolean): string {
     return parsed.toString();
   } catch {
     return rawUrl;
+  }
+}
+
+/**
+ * Strips known ad/campaign tracking query parameters (UTM, fbclid, gclid, etc.)
+ * while leaving all functional query parameters untouched.
+ */
+export function stripTrackingParams(
+  rawUrl: string,
+  enabled: boolean
+): { url: string; strippedCount: number } {
+  if (!enabled || !rawUrl || rawUrl === NEWTAB_URL || !rawUrl.includes('?')) {
+    return { url: rawUrl, strippedCount: 0 };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { url: rawUrl, strippedCount: 0 };
+    }
+    const keysToRemove: string[] = [];
+    parsed.searchParams.forEach((_value, key) => {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('utm_') || TRACKING_PARAM_EXACT.has(lower)) {
+        keysToRemove.push(key);
+      }
+    });
+    if (keysToRemove.length === 0) {
+      return { url: rawUrl, strippedCount: 0 };
+    }
+    for (const key of keysToRemove) {
+      parsed.searchParams.delete(key);
+    }
+    return { url: parsed.toString(), strippedCount: keysToRemove.length };
+  } catch {
+    return { url: rawUrl, strippedCount: 0 };
   }
 }
 
@@ -163,4 +226,107 @@ export function extractInitials(title: string): string {
     return `${words[0][0]}${words[1][0]}`.toUpperCase();
   }
   return clean.slice(0, 2).toUpperCase();
+}
+
+export function resolveSearchBang(
+  rawInput: string,
+  customShortcuts: SearchShortcut[] = []
+): { url: string; shortcut: SearchShortcut; query: string } | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed.startsWith('!') && !trimmed.startsWith('@')) return null;
+
+  const firstSpace = trimmed.search(/\s/);
+  const token = (firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace)).toLowerCase();
+  const query = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1).trim();
+
+  const pool = [...customShortcuts, ...BUILTIN_SEARCH_BANGS];
+  const matched = pool.find((item) => item.keyword.trim().toLowerCase() === token);
+  if (!matched) return null;
+
+  if (!query) {
+    try {
+      const origin = new URL(matched.templateUrl).origin;
+      return { url: `${origin}/`, shortcut: matched, query: '' };
+    } catch {
+      return null;
+    }
+  }
+
+  const targetUrl = matched.templateUrl.includes('{q}')
+    ? matched.templateUrl.replace('{q}', encodeURIComponent(query))
+    : `${matched.templateUrl}${encodeURIComponent(query)}`;
+
+  if (isDangerousScheme(targetUrl)) return null;
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return { url: parsed.toString(), shortcut: matched, query };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a URL or host points at loopback, RFC1918 private networks,
+ * link-local addresses, or cloud instance metadata endpoints (SSRF guard).
+ */
+export function isPrivateOrMetadataHost(rawUrlOrHost: string): boolean {
+  const trimmed = rawUrlOrHost.trim();
+  if (!trimmed || trimmed === NEWTAB_URL) return false;
+
+  let host = trimmed.toLowerCase();
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+  } else {
+    host = host.split('/')[0];
+    if (host.startsWith('[')) {
+      const closeBracket = host.indexOf(']');
+      host = closeBracket !== -1 ? host.slice(1, closeBracket) : host.slice(1);
+    } else if (host.includes(':') && host.indexOf(':') === host.lastIndexOf(':')) {
+      host = host.split(':')[0];
+    }
+  }
+
+  host = host.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) return false;
+
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata.azure.internal' ||
+    host === 'metadata' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::'
+  ) {
+    return true;
+  }
+
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    return true;
+  }
+
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a > 255 || b > 255 || Number(ipv4Match[3]) > 255 || Number(ipv4Match[4]) > 255) {
+      return false;
+    }
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+
+  return false;
+}
+
+export function getCleanUrl(rawUrl: string): string {
+  return stripTrackingParams(rawUrl, true).url;
 }

@@ -42,10 +42,10 @@ jobs:
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           echo "APP_VERSION=$semver" >> $env:GITHUB_ENV
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          bun-version: latest
+          node-version: 22
 
       - name: Setup Rust stable (MSVC)
         uses: dtolnay/rust-toolchain@stable
@@ -57,20 +57,11 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
 
-      - name: Install frontend dependencies (Bun, with Windows-safe fallback)
+      - name: Install frontend dependencies (npm)
         shell: pwsh
         run: |
-          if (Test-Path "bun.lock") {
-            bun install --frozen-lockfile
-            if ($LASTEXITCODE -ne 0) {
-              Write-Warning "bun.lock drifted from package.json; refreshing dependencies with bun install."
-              bun install
-            }
-          } elseif (Test-Path "bun.lockb") {
-            bun install --frozen-lockfile
-            if ($LASTEXITCODE -ne 0) {
-              bun install
-            }
+          if (Test-Path "package-lock.json") {
+            npm ci --include=optional
           } else {
             npm install --include=optional
           }
@@ -95,8 +86,8 @@ jobs:
 
       - name: Verify TypeScript & frontend build
         run: |
-          bun run lint
-          bun run build
+          npm run lint
+          npm run build
 
       - name: Run Rust unit tests
         working-directory: src-tauri
@@ -129,9 +120,9 @@ jobs:
         run: |
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
             Write-Warning "TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned preview installers."
-            bunx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
           } else {
-            bunx tauri build
+            npx tauri build
           }
 
       - name: Upload installer & updater artifacts

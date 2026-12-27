@@ -32,7 +32,9 @@ const MAIN_WINDOW_LABEL: &str = "main";
 /// Shared Chromium flags applied identically to every external tab WebView2.
 /// All tabs sharing a `data_directory` MUST receive the exact same arguments to
 /// avoid WebView2 `HRESULT(0x8007134f)` initialization failures.
-const TAB_BROWSER_ARGS: &str = "--disable-extensions --disable-component-update";
+/// NOTE: `--disable-extensions` was intentionally removed so unpacked Chromium
+/// extensions can run inside WebView2 when `AreBrowserExtensionsEnabled` is enabled.
+const TAB_BROWSER_ARGS: &str = "--disable-component-update";
 
 fn tabs_profile_dir(app: &AppHandle, is_private: bool) -> Option<PathBuf> {
     let folder = if is_private {
@@ -78,7 +80,7 @@ pub fn emit_tabs_changed(app: &AppHandle) {
     );
 }
 
-fn emit_downloads_changed(app: &AppHandle) {
+pub fn emit_downloads_changed(app: &AppHandle) {
     let downloads = {
         let state = app.state::<AppState>();
         let Ok(guard) = state.inner.lock() else {
@@ -430,6 +432,13 @@ fn spawn_child_webview(
                                     path: Some(path_str),
                                     status: "downloading".to_string(),
                                     started_at: now_millis(),
+                                    completed_at: None,
+                                    total_bytes: None,
+                                    received_bytes: Some(0),
+                                    speed_bytes_per_sec: Some(0),
+                                    mime_type: None,
+                                    source_label: Some("WebView2".to_string()),
+                                    error: None,
                                 },
                             );
                         }
@@ -448,6 +457,8 @@ fn spawn_child_webview(
                                 } else {
                                     "failed".to_string()
                                 };
+                                item.speed_bytes_per_sec = Some(0);
+                                item.completed_at = Some(now_millis());
                                 if let Some(final_path) = path {
                                     item.path = Some(final_path.to_string_lossy().to_string());
                                 }
@@ -707,7 +718,10 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn restore_closed_tab_impl(app: &AppHandle) -> Result<Option<TabMeta>, String> {
+pub fn restore_closed_tab_impl(
+    app: &AppHandle,
+    index: Option<usize>,
+) -> Result<Option<TabMeta>, String> {
     let next = {
         let state = app.state::<AppState>();
         let mut guard = state
@@ -717,7 +731,8 @@ pub fn restore_closed_tab_impl(app: &AppHandle) -> Result<Option<TabMeta>, Strin
         if guard.recently_closed.is_empty() {
             None
         } else {
-            Some(guard.recently_closed.remove(0))
+            let idx = index.unwrap_or(0).min(guard.recently_closed.len() - 1);
+            Some(guard.recently_closed.remove(idx))
         }
     };
 

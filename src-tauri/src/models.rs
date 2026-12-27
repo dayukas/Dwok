@@ -19,7 +19,19 @@ fn default_profile() -> String {
 }
 
 fn default_theme() -> String {
-    "chrome-dark".to_string()
+    "diynosk-crimson".to_string()
+}
+
+fn default_manifest_version() -> u8 {
+    3
+}
+
+fn default_ext_source() -> String {
+    "unpacked".to_string()
+}
+
+fn default_ext_accent() -> String {
+    "#C81E45".to_string()
 }
 
 fn default_tab_layout() -> String {
@@ -112,6 +124,50 @@ pub struct DownloadItem {
     pub path: Option<String>,
     pub status: String,
     pub started_at: u64,
+    #[serde(default)]
+    pub completed_at: Option<u64>,
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    pub received_bytes: Option<u64>,
+    #[serde(default)]
+    pub speed_bytes_per_sec: Option<u64>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub source_label: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserExtension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_manifest_version")]
+    pub manifest_version: u8,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default = "default_ext_source")]
+    pub source: String,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub host_permissions: Vec<String>,
+    #[serde(default)]
+    pub install_path: Option<String>,
+    #[serde(default)]
+    pub store_id: Option<String>,
+    #[serde(default)]
+    pub store_url: Option<String>,
+    #[serde(default = "default_ext_accent")]
+    pub accent: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,14 +192,16 @@ pub struct BrowserSettings {
     pub block_scripts: bool,
     #[serde(default = "default_profile")]
     pub active_profile: String,
+    #[serde(default)]
+    pub extension_developer_mode: bool,
 }
 
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
-            search_engine: "duckduckgo".to_string(),
+            search_engine: "brave".to_string(),
             theme: default_theme(),
-            accent_color: "#D9531E".to_string(),
+            accent_color: "#C81E45".to_string(),
             tab_layout: default_tab_layout(),
             homepage: NEWTAB_URL.to_string(),
             adblock_enabled: true,
@@ -153,6 +211,7 @@ impl Default for BrowserSettings {
             https_upgrade: true,
             block_scripts: false,
             active_profile: default_profile(),
+            extension_developer_mode: false,
         }
     }
 }
@@ -167,6 +226,8 @@ pub struct BrowserStore {
     pub total_blocked: u64,
     #[serde(default)]
     pub site_permissions: Vec<SitePermissionRule>,
+    #[serde(default)]
+    pub extensions: Vec<BrowserExtension>,
 }
 
 impl Default for BrowserStore {
@@ -234,6 +295,7 @@ impl Default for BrowserStore {
             settings: BrowserSettings::default(),
             total_blocked: 0,
             site_permissions: Vec::new(),
+            extensions: Vec::new(),
         }
     }
 }

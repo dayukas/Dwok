@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Compass, EyeOff, Globe, Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Compass, EyeOff, Globe, Loader2, Moon } from 'lucide-react';
 import { TabMeta } from '../../types/browser';
 
 interface TabIconProps {
@@ -10,11 +10,25 @@ interface TabIconProps {
 export function TabIcon({ tab, accentColor }: TabIconProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
+  // Reset error state whenever a tab navigates to a new favicon URL.
+  useEffect(() => {
+    setImgFailed(false);
+  }, [tab.favicon]);
+
   if (tab.isLoading) {
     return (
       <Loader2
         className="h-3.5 w-3.5 shrink-0 animate-spin"
         style={{ color: accentColor }}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (tab.isSleeping) {
+    return (
+      <Moon
+        className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)] opacity-70"
         aria-hidden="true"
       />
     );

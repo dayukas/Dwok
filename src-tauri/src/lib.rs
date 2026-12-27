@@ -5,6 +5,7 @@ mod state;
 mod storage;
 mod tabs;
 mod url_utils;
+mod vault;
 mod win_chrome;
 mod win_webview2;
 
@@ -89,6 +90,7 @@ pub fn run() {
             commands::tab_go_back,
             commands::tab_go_forward,
             commands::tab_reload,
+            commands::tab_print,
             commands::tab_go_home,
             commands::find_in_page,
             commands::apply_reader_mode,
@@ -108,6 +110,20 @@ pub fn run() {
             commands::win_minimize,
             commands::win_toggle_maximize,
             commands::win_close,
+            commands::add_unpacked_extension,
+            commands::toggle_extension,
+            commands::toggle_extension_pin,
+            commands::remove_extension,
+            commands::remove_download,
+            commands::update_download_status,
+            commands::install_chrome_extension,
+            commands::vault_status,
+            commands::vault_list_metadata,
+            commands::vault_save_entry,
+            commands::vault_delete_entry,
+            commands::vault_reveal_password,
+            commands::vault_import_csv,
+            commands::vault_wipe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Diynosk browser");

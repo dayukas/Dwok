@@ -1,52 +1,116 @@
 import {
   Bookmark,
+  BookMarked,
+  ChevronRight,
   Columns2,
+  Copy,
   Cpu,
   Download,
   EyeOff,
-  Fingerprint,
+  FileText,
+  HelpCircle,
   History,
+  KeyRound,
   Keyboard,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
+  Moon,
   Plus,
+  Printer,
+  Puzzle,
   RotateCcw,
   Search,
   Settings,
-  Shield,
   Trash2,
   UserCheck,
   ZoomIn,
 } from 'lucide-react';
 import {
+  BlockedRequestLog,
+  BrowserExtensionItem,
+  BrowserProfile,
   BrowserSettings,
+  DownloadItem,
   DrawerTab,
-  FingerprintMode,
+  PageExportFormat,
   PermissionDecision,
+  SettingsSection,
   SitePermissionRule,
   TabMeta,
 } from '../../types/browser';
-import { PROFILE_PRESETS, resolveSitePermission, stepZoom } from '../../utils/browserState';
+import { normalizeHost } from '../../utils/adblock';
+import {
+  PROFILE_PRESETS,
+  resolveSitePermission,
+  resolveSiteRule,
+  stepZoom,
+} from '../../utils/browserState';
 import { getDisplayHost, getOriginKey, isSecureUrl } from '../../utils/url';
-import { ActivePopover } from './OmniboxBar';
+import { BookmarkEditorPopover } from './BookmarkEditorPopover';
+import { DownloadsPopover } from './DownloadsPopover';
+import { ExtensionsPopover } from './ExtensionsPopover';
+import { ActivePopover, PopoverAnchor } from './OmniboxBar';
+import { PasswordVaultPopover } from './PasswordVaultPopover';
+import { SelectMenu } from './SelectMenu';
+import { ShieldsPanel } from './ShieldsPanel';
+import { VaultEntryMetadata, VaultStatus } from '../../utils/passwordVault';
 
 interface OmniboxPopoversProps {
   activePopover: ActivePopover;
+  popoverAnchor: PopoverAnchor | null;
   activeTab: TabMeta | null;
   settings: BrowserSettings;
   totalBlocked: number;
+  blockedLogs: BlockedRequestLog[];
   sitePermissions: SitePermissionRule[];
   recentlyClosedCount: number;
+  bookmarkEditor: {
+    mode: 'create' | 'edit';
+    bookmarkId?: string;
+    title: string;
+    url: string;
+    folder?: string;
+  } | null;
+  existingFolders: string[];
   onClosePopover: () => void;
   onUpdateSettings: (patch: Partial<BrowserSettings>) => void;
   onUpdateSitePermission: (rule: SitePermissionRule) => void;
+  onToggleSiteShieldsPause: (host: string) => void;
+  onSaveBookmark: (data: { title: string; url: string; folder?: string }) => void;
+  onRemoveBookmarkById: (id: string) => void;
   onSetZoom: (zoomLevel: number) => void;
   onNewTab: (isPrivate?: boolean) => void;
   onRestoreClosedTab: () => void;
+  onSleepInactiveTabs: () => void;
   onOpenFind: () => void;
   onToggleSplit: () => void;
   onOpenDrawer: (drawer: Exclude<DrawerTab, null>) => void;
-  onClearRecentHistory: () => void;
+  onOpenSettingsSection: (section: SettingsSection) => void;
+  onOpenClearData: () => void;
+  onCopyCleanUrl: () => void;
+  onPrintPage: () => void;
+  onExportPage: (format: PageExportFormat) => void;
+  onClearOriginData: (origin: string, host: string) => void;
+  extensions?: BrowserExtensionItem[];
+  onToggleExtension?: (id: string) => void;
+  onToggleExtensionPin?: (id: string) => void;
+  downloads?: DownloadItem[];
+  onPauseDownload?: (id: string) => void;
+  onResumeDownload?: (id: string) => void;
+  onCancelDownload?: (id: string) => void;
+  onRetryDownload?: (id: string) => void;
+  onSaveSiteRuleForHost: (host: string) => void;
+  onRemoveSiteRuleForHost: (host: string) => void;
+  isDesktop?: boolean;
+  vaultStatus?: VaultStatus;
+  vaultEntries?: VaultEntryMetadata[];
+  onCopyText?: (text: string, label: string) => void;
+  onCopyVaultPassword?: (id: string) => Promise<void>;
+  onAutofillEntry?: (entry: VaultEntryMetadata) => Promise<void>;
+  googleEmail?: string | null;
+  gmailUnreadCount?: number | null;
 }
 
 const PERMISSION_LABELS: Array<{
@@ -59,31 +123,84 @@ const PERMISSION_LABELS: Array<{
   { key: 'notifications', label: 'Notifications' },
 ];
 
+function anchoredStyle(anchor: PopoverAnchor | null, width: number, alignRight: boolean) {
+  if (!anchor) {
+    return alignRight ? { top: 84, right: 12 } : { top: 84, left: 12 };
+  }
+  const top = Math.min(anchor.bottom + 8, window.innerHeight - 120);
+  if (alignRight) {
+    const right = Math.max(8, window.innerWidth - anchor.right);
+    return { top, right: Math.min(right, window.innerWidth - width - 8) };
+  }
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+  return { top, left };
+}
+
 export function OmniboxPopovers({
   activePopover,
+  popoverAnchor,
   activeTab,
   settings,
   totalBlocked,
+  blockedLogs,
   sitePermissions,
   recentlyClosedCount,
+  bookmarkEditor,
+  existingFolders,
   onClosePopover,
   onUpdateSettings,
   onUpdateSitePermission,
+  onToggleSiteShieldsPause,
+  onSaveBookmark,
+  onRemoveBookmarkById,
   onSetZoom,
   onNewTab,
   onRestoreClosedTab,
+  onSleepInactiveTabs,
   onOpenFind,
   onToggleSplit,
   onOpenDrawer,
-  onClearRecentHistory,
+  onOpenSettingsSection,
+  onOpenClearData,
+  onCopyCleanUrl,
+  onPrintPage,
+  onExportPage,
+  onClearOriginData,
+  extensions = [],
+  onToggleExtension,
+  onToggleExtensionPin,
+  downloads = [],
+  onPauseDownload,
+  onResumeDownload,
+  onCancelDownload,
+  onRetryDownload,
+  onSaveSiteRuleForHost,
+  onRemoveSiteRuleForHost,
+  isDesktop = false,
+  vaultStatus = { available: false, entryCount: 0, backend: 'Web preview', error: null },
+  vaultEntries = [],
+  onCopyText,
+  onCopyVaultPassword,
+  onAutofillEntry,
+  googleEmail = null,
+  gmailUnreadCount = null,
 }: OmniboxPopoversProps) {
   if (!activePopover) return null;
 
   const origin = activeTab ? getOriginKey(activeTab.url) : 'diynosk://newtab';
+  const currentHost =
+    activeTab && !activeTab.isInternal ? normalizeHost(activeTab.url) : '';
+  const activeSiteRule = currentHost
+    ? resolveSiteRule(settings.siteRules ?? [], currentHost)
+    : null;
   const currentPerm = resolveSitePermission(sitePermissions, origin);
   const currentZoom = activeTab?.zoomLevel ?? 1;
   const zoomPercent = Math.round(currentZoom * 100);
   const secure = activeTab ? isSecureUrl(activeTab.url) : true;
+  const allProfiles: BrowserProfile[] = [
+    ...PROFILE_PRESETS,
+    ...(settings.customProfiles ?? []),
+  ];
 
   return (
     <div
@@ -93,120 +210,98 @@ export function OmniboxPopovers({
     >
       {/* Brave-Style Shields Popover */}
       {activePopover === 'shields' && (
-        <div
-          role="dialog"
-          aria-label="Diynosk Shields"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute right-14 top-22 w-80 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-4 text-[var(--diynosk-text)] shadow-2xl"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--diynosk-border)] pb-3">
-            <div className="flex items-center gap-2.5">
-              <Shield className="h-5 w-5 shrink-0" style={{ color: settings.accentColor }} />
-              <div>
-                <div className="text-sm font-semibold">Diynosk Shields</div>
-                <div className="text-[11px] text-[var(--diynosk-muted)]">
-                  {activeTab && !activeTab.isInternal
-                    ? getDisplayHost(activeTab.url)
-                    : 'Global protection active'}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.adblockEnabled}
-              aria-label="Toggle Shields tracker blocking"
-              onClick={() => onUpdateSettings({ adblockEnabled: !settings.adblockEnabled })}
-              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                settings.adblockEnabled ? '' : 'bg-white/20'
-              }`}
-              style={
-                settings.adblockEnabled
-                  ? { backgroundColor: settings.accentColor }
-                  : undefined
-              }
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.adblockEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="mt-3 flex items-baseline justify-between rounded-lg bg-[var(--diynosk-surface)] px-3 py-2.5">
-            <span className="text-xs text-[var(--diynosk-muted)]">
-              Trackers &amp; ads blocked
-            </span>
-            <span className="font-mono-tabular text-base font-semibold">
-              {totalBlocked}
-            </span>
-          </div>
-
-          <div className="mt-3 space-y-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Fingerprint className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-                <span>Fingerprinting shield</span>
-              </div>
-              <select
-                aria-label="Fingerprint protection level"
-                value={settings.fingerprintProtection}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    fingerprintProtection: e.target.value as FingerprintMode,
-                  })
-                }
-                className="rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-1 text-xs focus:outline-none"
-              >
-                <option value="off">Off</option>
-                <option value="standard">Standard</option>
-                <option value="strict">Strict</option>
-              </select>
-            </div>
-
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span>Upgrade connections to HTTPS</span>
-              <input
-                type="checkbox"
-                checked={settings.httpsUpgrade}
-                onChange={(e) => onUpdateSettings({ httpsUpgrade: e.target.checked })}
-                className="h-4 w-4 accent-[var(--diynosk-accent)]"
-              />
-            </label>
-
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span>Block third-party &amp; page scripts</span>
-              <input
-                type="checkbox"
-                checked={settings.blockScripts}
-                onChange={(e) => onUpdateSettings({ blockScripts: e.target.checked })}
-                className="h-4 w-4 accent-[var(--diynosk-accent)]"
-              />
-            </label>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('devtools');
-            }}
-            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] py-1.5 text-xs font-medium hover:bg-[var(--diynosk-hover)]"
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            Inspect blocked requests
-          </button>
-        </div>
+        <ShieldsPanel
+          style={anchoredStyle(popoverAnchor, 356, true)}
+          activeTab={activeTab}
+          settings={settings}
+          totalBlocked={totalBlocked}
+          blockedLogs={blockedLogs}
+          onClose={onClosePopover}
+          onUpdateSettings={onUpdateSettings}
+          onToggleSiteShieldsPause={onToggleSiteShieldsPause}
+          onOpenSettingsSection={onOpenSettingsSection}
+          onOpenInspector={() => onOpenDrawer('devtools')}
+        />
       )}
 
-      {/* Site Info & Zero-Trust Permissions Popover (left Omnibox lock icon) */}
+      {/* Extensions Toolbar Popover */}
+      {activePopover === 'extensions' && (
+        <ExtensionsPopover
+          style={anchoredStyle(popoverAnchor, 320, true)}
+          extensions={extensions}
+          accentColor={settings.accentColor}
+          onToggleExtension={(id) => onToggleExtension?.(id)}
+          onTogglePin={(id) => onToggleExtensionPin?.(id)}
+          onOpenManage={() => onOpenSettingsSection('extensions')}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {/* Downloads Toolbar Popover */}
+      {activePopover === 'downloads' && (
+        <DownloadsPopover
+          style={anchoredStyle(popoverAnchor, 340, true)}
+          downloads={downloads}
+          accentColor={settings.accentColor}
+          onPauseDownload={(id) => onPauseDownload?.(id)}
+          onResumeDownload={(id) => onResumeDownload?.(id)}
+          onCancelDownload={(id) => onCancelDownload?.(id)}
+          onRetryDownload={(id) => onRetryDownload?.(id)}
+          onOpenAllDownloads={() => onOpenDrawer('downloads')}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {/* Password Vault & Autofill Popover */}
+      {activePopover === 'passwords' && (
+        <PasswordVaultPopover
+          style={anchoredStyle(popoverAnchor, 336, true)}
+          activeTab={activeTab}
+          isDesktop={isDesktop}
+          vaultStatus={vaultStatus}
+          entries={vaultEntries}
+          autofillEnabled={settings.passwordAutofillEnabled !== false}
+          accentColor={settings.accentColor}
+          onCopyUsername={(user) => onCopyText?.(user, 'Username copied')}
+          onCopyPassword={async (id) => {
+            if (onCopyVaultPassword) await onCopyVaultPassword(id);
+          }}
+          onAutofillEntry={async (entry) => {
+            if (onAutofillEntry) await onAutofillEntry(entry);
+          }}
+          onOpenVaultSettings={() => onOpenSettingsSection('passwords')}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {/* Chrome/Brave Bookmark Editor Popover */}
+      {activePopover === 'bookmark' && bookmarkEditor && (
+        <BookmarkEditorPopover
+          style={anchoredStyle(popoverAnchor, 320, true)}
+          mode={bookmarkEditor.mode}
+          initialTitle={bookmarkEditor.title}
+          initialUrl={bookmarkEditor.url}
+          initialFolder={bookmarkEditor.folder}
+          existingFolders={existingFolders}
+          accentColor={settings.accentColor}
+          onSave={onSaveBookmark}
+          onRemove={
+            bookmarkEditor.bookmarkId
+              ? () => onRemoveBookmarkById(bookmarkEditor.bookmarkId!)
+              : undefined
+          }
+          onClose={onClosePopover}
+        />
+      )}
+
+      {/* Site Info & Zero-Trust Permissions Popover */}
       {activePopover === 'site-info' && (
         <div
           role="dialog"
           aria-label="Site information and permissions"
           onClick={(e) => e.stopPropagation()}
-          className="absolute left-36 top-22 w-80 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-4 text-[var(--diynosk-text)] shadow-2xl"
+          style={anchoredStyle(popoverAnchor, 320, false)}
+          className="fixed w-80 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-4 text-[var(--diynosk-text)] shadow-2xl"
         >
           <div className="flex items-center gap-2 border-b border-[var(--diynosk-border)] pb-3">
             <Lock
@@ -214,43 +309,87 @@ export function OmniboxPopovers({
             />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold">
-                {activeTab?.isInternal ? 'Diynosk Internal' : getDisplayHost(origin)}
+                {activeTab?.isInternal ? 'Diynosk Page' : getDisplayHost(origin)}
               </div>
               <div className="text-[11px] text-[var(--diynosk-muted)]">
                 {activeTab?.isInternal
-                  ? 'Trusted local shell surface'
+                  ? 'Internal browser page'
                   : secure
-                    ? 'Connection encrypted (TLS / HTTPS)'
-                    : 'Plain HTTP connection'}
+                    ? 'Connection is secure (HTTPS)'
+                    : 'Not secure (HTTP)'}
               </div>
             </div>
           </div>
 
           <div className="mt-3 space-y-2.5">
             <div className="text-[11px] font-medium text-[var(--diynosk-muted)]">
-              Site permissions (zero-trust default)
+              Site permissions
             </div>
             {PERMISSION_LABELS.map(({ key, label }) => (
               <div key={key} className="flex items-center justify-between text-xs">
                 <span>{label}</span>
-                <select
-                  aria-label={`${label} permission`}
+                <SelectMenu
+                  compact
+                  ariaLabel={`${label} permission`}
                   value={currentPerm[key]}
-                  onChange={(e) =>
+                  menuWidthClass="min-w-[144px]"
+                  options={[
+                    { value: 'deny', label: 'Block (Default)' },
+                    { value: 'ask', label: 'Ask' },
+                    { value: 'allow', label: 'Allow' },
+                  ]}
+                  onChange={(next) =>
                     onUpdateSitePermission({
                       ...currentPerm,
-                      [key]: e.target.value as PermissionDecision,
+                      [key]: next as PermissionDecision,
                     })
                   }
-                  className="rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-1 text-xs focus:outline-none"
-                >
-                  <option value="deny">Deny (Default)</option>
-                  <option value="ask">Ask</option>
-                  <option value="allow">Allow</option>
-                </select>
+                />
               </div>
             ))}
           </div>
+
+          {!activeTab?.isInternal && currentHost && (
+            <div className="mt-3.5 space-y-2 border-t border-[var(--diynosk-border)] pt-3">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="truncate text-[var(--diynosk-muted)]">
+                  {activeSiteRule
+                    ? `Rule: ${activeSiteRule.fingerprintMode} · ${activeSiteRule.shieldsEnabled ? 'Shields on' : 'Shields off'}`
+                    : 'Using global security defaults'}
+                </span>
+                {activeSiteRule ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveSiteRuleForHost(activeSiteRule.host)}
+                    className="shrink-0 font-medium text-[var(--diynosk-text)] hover:underline"
+                  >
+                    Remove rule
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onSaveSiteRuleForHost(currentHost)}
+                    className="shrink-0 font-medium hover:underline"
+                    style={{ color: settings.accentColor }}
+                  >
+                    Save rule
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClearOriginData(origin, currentHost);
+                  onClosePopover();
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] py-1.5 text-[11px] font-medium text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[#F87171]"
+              >
+                <Trash2 className="h-3 w-3" />
+                Reset site data &amp; permissions
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -260,7 +399,8 @@ export function OmniboxPopovers({
           role="dialog"
           aria-label="Page zoom"
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-44 top-22 w-60 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-3 text-[var(--diynosk-text)] shadow-2xl"
+          style={anchoredStyle(popoverAnchor, 240, true)}
+          className="fixed w-60 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-3 text-[var(--diynosk-text)] shadow-2xl"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium">Zoom</span>
@@ -296,20 +436,21 @@ export function OmniboxPopovers({
         </div>
       )}
 
-      {/* Identity / Profile Popover (`obscura` / Chrome profile style) */}
+      {/* Profile / Identity Popover */}
       {activePopover === 'profile' && (
         <div
           role="dialog"
           aria-label="Browser profiles"
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-10 top-22 w-64 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-3 text-[var(--diynosk-text)] shadow-2xl"
+          style={anchoredStyle(popoverAnchor, 260, true)}
+          className="fixed w-64 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-2.5 text-[var(--diynosk-text)] shadow-2xl"
         >
-          <div className="flex items-center gap-2 border-b border-[var(--diynosk-border)] pb-2.5 text-xs font-semibold">
+          <div className="flex items-center gap-2 border-b border-[var(--diynosk-border)] px-1 pb-2 text-xs font-semibold">
             <UserCheck className="h-4 w-4" style={{ color: settings.accentColor }} />
-            <span>Browser Identity</span>
+            <span>Profiles &amp; Identities</span>
           </div>
           <div className="mt-2 space-y-1">
-            {PROFILE_PRESETS.map((prof) => {
+            {allProfiles.map((prof) => {
               const selected = settings.activeProfile === prof.id;
               return (
                 <button
@@ -318,7 +459,7 @@ export function OmniboxPopovers({
                   onClick={() => {
                     onUpdateSettings({
                       activeProfile: prof.id,
-                      fingerprintProtection: prof.id === 'Research' ? 'strict' : 'standard',
+                      fingerprintProtection: prof.fingerprintMode,
                     });
                     onClosePopover();
                   }}
@@ -328,270 +469,491 @@ export function OmniboxPopovers({
                       : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
                   }`}
                 >
-                  <span className="text-xs font-medium">{prof.label}</span>
+                  <span className="flex items-center justify-between text-xs font-medium">
+                    <span>{prof.label}</span>
+                    <span className="font-mono-tabular text-[10px] opacity-70">
+                      {prof.platformHint}
+                    </span>
+                  </span>
                   <span className="text-[11px] opacity-80">{prof.note}</span>
                 </button>
               );
             })}
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              onClosePopover();
+              onOpenSettingsSection('profiles');
+            }}
+            className="mt-2 w-full rounded-lg border border-[var(--diynosk-border)] py-1.5 text-center text-[11px] font-medium text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            Manage profiles in Settings
+          </button>
         </div>
       )}
 
-      {/* Chromium / Brave 3-Dot Main Menu */}
-      {activePopover === 'menu' && (
-        <div
-          role="menu"
-          aria-label="Browser menu"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute right-2.5 top-22 w-64 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-1.5 text-xs text-[var(--diynosk-text)] shadow-2xl"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onNewTab(false);
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
+      {/* Chrome Refresh / Brave-Style Grouped 3-Dot Main Menu */}
+      {activePopover === 'menu' && (() => {
+        const activeDownloadCount = (downloads ?? []).filter(
+          (d) => d.status === 'downloading'
+        ).length;
+        const activeProf =
+          [...PROFILE_PRESETS, ...(settings.customProfiles ?? [])].find(
+            (p) => p.id === settings.activeProfile
+          ) ?? PROFILE_PRESETS[0];
+        const profileInitial = activeProf.label.charAt(0).toUpperCase() || 'D';
+        const isFullscreen =
+          typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+
+        const handleToggleFullscreen = () => {
+          if (typeof document === 'undefined') return;
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          } else {
+            document.documentElement.requestFullscreen?.().catch(() => {});
+          }
+          onClosePopover();
+        };
+
+        return (
+          <div
+            role="menu"
+            aria-label="Browser menu"
+            onClick={(e) => e.stopPropagation()}
+            style={anchoredStyle(popoverAnchor, 316, true)}
+            className="diynosk-scroll fixed max-h-[calc(100vh-56px)] w-[316px] overflow-y-auto rounded-2xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-3 text-xs text-[var(--diynosk-text)] shadow-2xl"
           >
-            <span className="flex items-center gap-2.5">
-              <Plus className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              New tab
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+T</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onNewTab(true);
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <EyeOff className="h-3.5 w-3.5 text-[#A78BFA]" />
-              New Private tab
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+N</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            disabled={recentlyClosedCount === 0}
-            onClick={() => {
-              onClosePopover();
-              onRestoreClosedTab();
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)] disabled:opacity-40"
-          >
-            <span className="flex items-center gap-2.5">
-              <RotateCcw className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Reopen closed tab
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+T</kbd>
-          </button>
-
-          <div className="my-1.5 border-t border-[var(--diynosk-border)]" />
-
-          {/* Inline Zoom row like Chrome/Brave */}
-          <div className="flex items-center justify-between px-3 py-1.5">
-            <span className="flex items-center gap-2.5">
-              <ZoomIn className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Zoom
-            </span>
-            <div className="flex items-center gap-1">
+            {/* Top 3 Quick-Action Tiles */}
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => onSetZoom(stepZoom(currentZoom, -1))}
-                aria-label="Zoom out"
-                className="flex h-6 w-6 items-center justify-center rounded border border-[var(--diynosk-border)] hover:bg-[var(--diynosk-hover)]"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onNewTab(false);
+                }}
+                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
-                <Minus className="h-3 w-3" />
+                <Plus className="h-4 w-4 text-[var(--diynosk-text)]" aria-hidden="true" />
+                <span className="whitespace-nowrap">New tab</span>
               </button>
+
               <button
                 type="button"
-                onClick={() => onSetZoom(1.0)}
-                title="Reset zoom"
-                className="font-mono-tabular w-11 text-center text-[11px] hover:underline"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onToggleSplit();
+                }}
+                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
-                {zoomPercent}%
+                <Columns2 className="h-4 w-4 text-[var(--diynosk-text)]" aria-hidden="true" />
+                <span className="whitespace-nowrap">Split view</span>
               </button>
+
               <button
                 type="button"
-                onClick={() => onSetZoom(stepZoom(currentZoom, 1))}
-                aria-label="Zoom in"
-                className="flex h-6 w-6 items-center justify-center rounded border border-[var(--diynosk-border)] hover:bg-[var(--diynosk-hover)]"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onNewTab(true);
+                }}
+                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
-                <Plus className="h-3 w-3" />
+                <EyeOff className="h-4 w-4 text-[#A78BFA]" aria-hidden="true" />
+                <span className="whitespace-nowrap">Private</span>
+              </button>
+            </div>
+
+            {/* Section: Your Diynosk */}
+            <div className="mt-3 mb-1.5 px-1 text-[11px] font-semibold tracking-tight text-[var(--diynosk-text)]">
+              Your Diynosk
+            </div>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClosePopover();
+                onOpenSettingsSection('profiles');
+              }}
+              className="mb-2 flex w-full items-center justify-between gap-2.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--diynosk-hover)]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                  style={{ backgroundColor: settings.accentColor }}
+                >
+                  {profileInitial}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-[var(--diynosk-text)]">
+                    {googleEmail || activeProf.label}
+                  </div>
+                  <div className="font-mono-tabular truncate text-[10px] text-[var(--diynosk-muted)]">
+                    {googleEmail
+                      ? gmailUnreadCount !== null
+                        ? `${gmailUnreadCount} unread in Gmail`
+                        : 'Google connected'
+                      : `Local profile · ${activeProf.fingerprintMode}`}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
+            </button>
+
+            <div className="divide-y divide-[var(--diynosk-border)]/70 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)]">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenSettingsSection('passwords');
+                }}
+                className="flex w-full items-center justify-between rounded-t-xl px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Passwords and autofill
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+P</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('history');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <History className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  History
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+H</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('downloads');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Download className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  <span>Downloads</span>
+                  {activeDownloadCount > 0 && (
+                    <span
+                      className="font-mono-tabular text-[10px] font-semibold"
+                      style={{ color: settings.accentColor }}
+                    >
+                      {activeDownloadCount} active
+                    </span>
+                  )}
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+J</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('bookmarks');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Bookmarks and lists
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('reading-list');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <BookMarked className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Reading list
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenSettingsSection('extensions');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Puzzle className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Extensions
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenClearData();
+                }}
+                className="flex w-full items-center justify-between px-3 py-2.5 text-[#F87171] transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete browsing data
+                </span>
+                <kbd className="font-mono text-[10px] opacity-80">Ctrl+Shift+Del</kbd>
+              </button>
+            </div>
+
+            {/* Section: Tools and actions */}
+            <div className="mt-3 mb-1.5 px-1 text-[11px] font-semibold tracking-tight text-[var(--diynosk-text)]">
+              Tools and actions
+            </div>
+
+            {/* Grouped Zoom + Fullscreen Bar */}
+            <div className="mb-2 flex items-center justify-between rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 py-2">
+              <span className="flex items-center gap-2.5">
+                <ZoomIn className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                Zoom
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSetZoom(stepZoom(currentZoom, -1))}
+                  aria-label="Zoom out"
+                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                >
+                  <Minus className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetZoom(1.0)}
+                  title="Reset zoom"
+                  className="font-mono-tabular w-10 text-center text-[11px] font-medium hover:underline"
+                >
+                  {zoomPercent}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetZoom(stepZoom(currentZoom, 1))}
+                  aria-label="Zoom in"
+                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <span className="mx-0.5 h-4 w-px bg-[var(--diynosk-border)]" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Grouped Page & System Actions */}
+            <div className="divide-y divide-[var(--diynosk-border)]/70 overflow-hidden rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)]">
+              <button
+                type="button"
+                role="menuitem"
+                disabled={recentlyClosedCount === 0}
+                onClick={() => {
+                  onClosePopover();
+                  onRestoreClosedTab();
+                }}
+                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)] disabled:opacity-40"
+              >
+                <span className="flex items-center gap-2.5">
+                  <RotateCcw className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Reopen closed tab
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+T</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenFind();
+                }}
+                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Search className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Find in page
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+F</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onSleepInactiveTabs();
+                }}
+                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Moon className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Sleep inactive tabs
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onUpdateSettings({ bookmarksBarVisible: !settings.bookmarksBarVisible });
+                  onClosePopover();
+                }}
+                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  {settings.bookmarksBarVisible ? 'Hide bookmarks bar' : 'Show bookmarks bar'}
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+B</kbd>
+              </button>
+
+              {activeTab && !activeTab.isInternal && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onClosePopover();
+                      onPrintPage();
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Printer className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                      Print
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+P</kbd>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onClosePopover();
+                      onCopyCleanUrl();
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Copy className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                      Copy clean link
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+C</kbd>
+                  </button>
+
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="flex items-center gap-2.5">
+                      <FileText className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                      Export page
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {(['markdown', 'text', 'links'] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => {
+                            onClosePopover();
+                            onExportPage(fmt);
+                          }}
+                          className="rounded border border-[var(--diynosk-border)] px-1.5 py-0.5 font-mono text-[10px] uppercase hover:bg-[var(--diynosk-hover)]"
+                        >
+                          {fmt === 'markdown' ? 'MD' : fmt === 'text' ? 'TXT' : 'Links'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('devtools');
+                }}
+                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Cpu className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  Privacy inspector
+                </span>
+                <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">F12</kbd>
+              </button>
+            </div>
+
+            {/* Footer Bar matching Chrome Refresh */}
+            <div className="mt-2.5 flex items-center justify-between border-t border-[var(--diynosk-border)] pt-2">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenSettingsSection('appearance');
+                }}
+                className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <Settings className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                <span>Settings</span>
+                <kbd className="font-mono text-[10px] font-normal text-[var(--diynosk-muted)]">
+                  Ctrl+,
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenDrawer('shortcuts');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Help</span>
+                <Keyboard className="sr-only" />
               </button>
             </div>
           </div>
-
-          <div className="my-1.5 border-t border-[var(--diynosk-border)]" />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenFind();
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Search className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Find in page
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+F</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onToggleSplit();
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Columns2 className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Split view
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+\</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onUpdateSettings({ bookmarksBarVisible: !settings.bookmarksBarVisible });
-              onClosePopover();
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              {settings.bookmarksBarVisible ? 'Hide bookmarks bar' : 'Show bookmarks bar'}
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+B</kbd>
-          </button>
-
-          <div className="my-1.5 border-t border-[var(--diynosk-border)]" />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('bookmarks');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Bookmarks manager
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('history');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <History className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              History
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+H</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('downloads');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Download className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Downloads
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('devtools');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Cpu className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Engine &amp; Privacy Inspector
-            </span>
-            <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">F12</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('shortcuts');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Keyboard className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Keyboard shortcuts
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onClearRecentHistory();
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-[#F87171] hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Trash2 className="h-3.5 w-3.5" />
-              Clear browsing data…
-            </span>
-          </button>
-
-          <div className="my-1.5 border-t border-[var(--diynosk-border)]" />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClosePopover();
-              onOpenDrawer('settings');
-            }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 hover:bg-[var(--diynosk-hover)]"
-          >
-            <span className="flex items-center gap-2.5">
-              <Settings className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
-              Settings
-            </span>
-          </button>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

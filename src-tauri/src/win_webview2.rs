@@ -7,14 +7,35 @@ pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {
         "standard" => Some(
             r#"(function() {
   try {
-    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4 });
+    const seed = (window.__diynoskSeed || 0x5f3759df) >>> 0;
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
     Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
-    const origGetContext = HTMLCanvasElement.prototype.getContext;
-    if (origGetContext) {
-      const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    const perturb = (canvas) => {
+      const ctx = canvas && canvas.getContext && canvas.getContext('2d');
+      if (!ctx || !canvas.width || !canvas.height) return;
+      try {
+        const w = Math.min(canvas.width, 8);
+        const h = Math.min(canvas.height, 8);
+        const img = ctx.getImageData(0, 0, w, h);
+        const idx = (seed % Math.max(1, img.data.length / 4)) * 4;
+        img.data[idx] = img.data[idx] ^ 1;
+        ctx.putImageData(img, 0, 0);
+      } catch (_) {}
+    };
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    if (origToDataURL) {
       HTMLCanvasElement.prototype.toDataURL = function() {
-        const res = origToDataURL.apply(this, arguments);
-        return res;
+        const clone = document.createElement('canvas');
+        clone.width = this.width;
+        clone.height = this.height;
+        const cctx = clone.getContext && clone.getContext('2d');
+        if (cctx) {
+          cctx.drawImage(this, 0, 0);
+          perturb(clone);
+          return origToDataURL.apply(clone, arguments);
+        }
+        return origToDataURL.apply(this, arguments);
       };
     }
   } catch (_) {}
@@ -44,6 +65,20 @@ pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {
         return img;
       };
     }
+    if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+      const origDTF = Intl.DateTimeFormat;
+      const origResolved = origDTF.prototype.resolvedOptions;
+      origDTF.prototype.resolvedOptions = function() {
+        const opts = origResolved.call(this);
+        return Object.assign({}, opts, { timeZone: 'UTC' });
+      };
+    }
+    if (Date && Date.prototype) {
+      Date.prototype.getTimezoneOffset = () => 0;
+    }
+    if (typeof window.devicePixelRatio === 'number') {
+      Object.defineProperty(window, 'devicePixelRatio', { get: () => 1 });
+    }
   } catch (_) {}
 })();"#,
         ),
@@ -67,7 +102,8 @@ mod imp {
     use webview2_com::{AcceleratorKeyPressedEventHandler, WebResourceRequestedEventHandler};
     use windows::core::{w, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VK_CONTROL, VK_F12, VK_OEM_5, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_TAB,
+        GetKeyState, VK_CONTROL, VK_DELETE, VK_F12, VK_F5, VK_OEM_5, VK_OEM_COMMA,
+        VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_TAB,
     };
 
     use crate::models::ShortcutEvent;
@@ -111,6 +147,9 @@ mod imp {
         if virtual_key == u32::from(VK_F12.0) {
             return Some("toggle-devtools");
         }
+        if virtual_key == u32::from(VK_F5.0) {
+            return Some("reload");
+        }
         if !ctrl {
             return None;
         }
@@ -118,6 +157,7 @@ mod imp {
             x if x == u32::from(b'T') => Some(if shift { "restore-tab" } else { "new-tab" }),
             x if x == u32::from(b'N') && shift => Some("new-private-tab"),
             x if x == u32::from(b'A') && shift => Some("tab-search"),
+            x if x == u32::from(b'K') => Some("tab-search"),
             x if x == u32::from(b'B') => {
                 Some(if shift { "toggle-bookmarks-bar" } else { "toggle-sidebar" })
             }
@@ -125,12 +165,19 @@ mod imp {
             x if x == u32::from(b'L') => Some("focus-omnibox"),
             x if x == u32::from(b'R') => Some("reload"),
             x if x == u32::from(b'H') => Some("toggle-history"),
-            x if x == u32::from(b'D') => Some("toggle-bookmark"),
+            x if x == u32::from(b'J') => Some("toggle-downloads"),
+            x if x == u32::from(b'D') => {
+                Some(if shift { "bookmark-all" } else { "toggle-bookmark" })
+            }
             x if x == u32::from(b'F') => Some("find-in-page"),
+            x if x == u32::from(b'P') => Some("print-page"),
+            x if x == u32::from(b'C') && shift => Some("copy-clean-url"),
+            x if x == u32::from(VK_DELETE.0) && shift => Some("clear-data"),
             x if x == u32::from(VK_OEM_PLUS.0) => Some("zoom-in"),
             x if x == u32::from(VK_OEM_MINUS.0) => Some("zoom-out"),
             x if x == u32::from(b'0') => Some("zoom-reset"),
             x if x == u32::from(VK_OEM_5.0) => Some("toggle-split"),
+            x if x == u32::from(VK_OEM_COMMA.0) => Some("open-settings"),
             x if x == u32::from(VK_TAB.0) => Some(if shift { "prev-tab" } else { "next-tab" }),
             _ => None,
         }
