@@ -332,30 +332,31 @@ test('parseExtensionManifest validates MV3/MV2 manifests and rejects invalid pay
   );
 });
 
-test('extension state helpers toggle, pin, remove safely, and seed built-ins', () => {
+test('extension state helpers toggle, pin, remove safely, and start empty for user-only installs', () => {
   const defaults = createDefaultStore();
   assert.equal(defaults.settings.theme, 'diynosk-crimson');
   assert.equal(defaults.settings.accentColor, '#C81E45');
   assert.ok(THEME_SWATCHES.some((s) => s.id === 'diynosk-crimson'));
-  assert.equal(defaults.extensions?.length, BUILTIN_EXTENSIONS.length);
-  assert.equal(isExtensionEffectActive(defaults.extensions, 'cookie-reject'), true);
+  assert.equal(BUILTIN_EXTENSIONS.length, 0);
+  assert.equal(defaults.extensions?.length, 0);
+  assert.equal(isExtensionEffectActive(defaults.extensions, 'cookie-reject'), false);
   assert.equal(isExtensionEffectActive(defaults.extensions, 'dark-reader'), false);
 
-  const toggled = toggleExtensionById(defaults.extensions ?? [], 'ext-dark-reader');
-  assert.equal(isExtensionEffectActive(toggled, 'dark-reader'), true);
-
-  const unpinned = toggleExtensionPinById(toggled, 'ext-dark-reader');
-  assert.equal(unpinned.find((e) => e.id === 'ext-dark-reader')?.pinned, false);
-
-  // Built-in extensions cannot be removed accidentally
-  assert.equal(
-    removeExtensionById(unpinned, 'ext-dark-reader').some((e) => e.id === 'ext-dark-reader'),
-    true
-  );
-
-  // Unpacked extensions can be removed cleanly
-  const withUnpacked = [
-    ...unpinned,
+  const sampleList = [
+    {
+      id: 'ext-dark-reader',
+      name: 'Dark Reader Lite',
+      version: '1.0.0',
+      description: 'Test',
+      manifestVersion: 3 as const,
+      enabled: false,
+      pinned: true,
+      source: 'builtin' as const,
+      permissions: [],
+      hostPermissions: [],
+      accent: '#C81E45',
+      effectKey: 'dark-reader' as const,
+    },
     {
       id: 'ext-unpacked-demo',
       name: 'Demo',
@@ -370,8 +371,22 @@ test('extension state helpers toggle, pin, remove safely, and seed built-ins', (
       accent: '#C81E45',
     },
   ];
+
+  const toggled = toggleExtensionById(sampleList, 'ext-dark-reader');
+  assert.equal(isExtensionEffectActive(toggled, 'dark-reader'), true);
+
+  const unpinned = toggleExtensionPinById(toggled, 'ext-dark-reader');
+  assert.equal(unpinned.find((e) => e.id === 'ext-dark-reader')?.pinned, false);
+
+  // Built-in source entries cannot be removed accidentally
   assert.equal(
-    removeExtensionById(withUnpacked, 'ext-unpacked-demo').some((e) => e.id === 'ext-unpacked-demo'),
+    removeExtensionById(unpinned, 'ext-dark-reader').some((e) => e.id === 'ext-dark-reader'),
+    true
+  );
+
+  // Unpacked extensions can be removed cleanly
+  assert.equal(
+    removeExtensionById(unpinned, 'ext-unpacked-demo').some((e) => e.id === 'ext-unpacked-demo'),
     false
   );
 });

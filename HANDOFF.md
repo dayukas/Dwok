@@ -329,6 +329,6 @@
 - **Verification:**
   - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`) passed with zero errors.
   - Headless Chromium check (`1440x900`) confirmed fresh-load `data-theme="diynosk-crimson"`, `--diynosk-accent: #c81e45`, `--diynosk-bg: #09090d`, 0 console errors, 0 horizontal overflow, and `Dwok Crimson` (`Obsidian & crimson`) active in Settings → Appearance.
-  - Note: 2 unrelated pre-existing assertions remain in `src/utils/browserState.test.ts` (`showDownloadsButton` contextual default from Turn 14) and `src/utils/features.test.ts` (`BUILTIN_EXTENSIONS` emptied in Turn 24); both `diynosk-crimson` assertions pass.
+  - `npx --yes tsx --test src/utils/*.test.ts` passed **48/48** after aligning the 2 stale assertions (`showDownloadsButton` contextual default from Turn 14 and empty user-only `BUILTIN_EXTENSIONS` from Turn 24).
   - Next step: update **both** `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in GitHub → **Settings → Secrets and variables → Actions**, push the updated `src-tauri/tauri.conf.json` and `.github/workflows/release.yml`, and run the Windows workflow.
 

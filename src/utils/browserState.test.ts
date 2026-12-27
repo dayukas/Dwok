@@ -59,7 +59,7 @@ test('default settings reflect Diynosk Crimson topbar and Shields privacy baseli
   assert.equal(store.settings.stripTrackingParams, true);
   assert.equal(store.settings.memorySaverEnabled, true);
   assert.equal(store.settings.searchEngine, 'brave');
-  assert.equal(store.settings.showDownloadsButton, true);
+  assert.equal(store.settings.showDownloadsButton, false);
   assert.equal(store.settings.globalPrivacyControl, true);
   assert.equal(store.settings.passwordAutofillEnabled, true);
   assert.equal(store.settings.vaultAutoLockMinutes, 10);
