@@ -446,7 +446,6 @@ mod imp {
                     let Some(kind_key) = permission_kind_key(kind) else {
                         // Unknown or unsupported sensitive permissions are strictly denied.
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
-                        let _ = args.SetHandled(true);
                         return Ok(());
                     };
 
@@ -456,7 +455,6 @@ mod imp {
 
                     if origin.is_empty() || origin == "null" {
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
-                        let _ = args.SetHandled(true);
                         return Ok(());
                     }
 
@@ -486,13 +484,11 @@ mod imp {
 
                     if decision == "allow" {
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
-                        let _ = args.SetHandled(true);
                         return Ok(());
                     }
 
                     // Deny synchronously (fail-closed) so no request can bypass user approval.
                     let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
-                    let _ = args.SetHandled(true);
 
                     if decision != "deny" {
                         let _ = perm_app.emit_to(

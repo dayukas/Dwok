@@ -72,9 +72,9 @@ fn build_filter_rules(custom_domains: &[String]) -> Vec<String> {
 }
 
 fn compile_engine(custom_domains: &[String]) -> Engine {
-    let rules = build_filter_rules(custom_domains);
+    let raw_list = build_filter_rules(custom_domains).join("\n");
     let mut filter_set = FilterSet::new(true);
-    filter_set.add_filters(&rules, ParseOptions::default());
+    filter_set.add_filter_list(&raw_list, ParseOptions::default());
     Engine::new_with_filter_set(filter_set)
 }
 
@@ -153,15 +153,15 @@ impl AdblockRuntime {
             return None;
         }
 
-        let Ok(request) = Request::new(url, source_url, request_type) else {
+        let Ok(request) = Request::new(url, source_url, request_type, "GET") else {
             return None;
         };
         let result = engine.check_network_request(&request);
-        if result.matched && result.exception.is_none() {
+        if result.filter.is_some() && result.exception.is_none() {
             let label = Url::parse(url)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_string))
-                .or(result.filter)
+                .or_else(|| result.filter.as_ref().and_then(|info| info.raw_line.clone()))
                 .unwrap_or_else(|| "tracker".to_string());
             return Some(label);
         }

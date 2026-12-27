@@ -477,7 +477,7 @@ fn spawn_child_webview(
                                     error: None,
                                 },
                             );
-                        }
+                        };
                     }
                     emit_downloads_changed(&dl_app);
                 }
@@ -499,7 +499,7 @@ fn spawn_child_webview(
                                     item.path = Some(final_path.to_string_lossy().to_string());
                                 }
                             }
-                        }
+                        };
                     }
                     emit_downloads_changed(&dl_app);
                 }
@@ -679,7 +679,7 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
                     tab.is_loading = false;
                     tab.is_internal = true;
                 }
-            }
+            };
         }
         if let Some(wv) = app.get_webview(&existing_label) {
             let _ = wv.hide();
@@ -703,7 +703,7 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
                 tab.is_loading = true;
                 tab.is_internal = false;
             }
-        }
+        };
     }
 
     if was_internal || app.get_webview(&existing_label).is_none() {
