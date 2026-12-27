@@ -74,7 +74,7 @@ fn build_filter_rules(custom_domains: &[String]) -> Vec<String> {
 fn compile_engine(custom_domains: &[String]) -> Engine {
     let raw_list = build_filter_rules(custom_domains).join("\n");
     let mut filter_set = FilterSet::new(true);
-    filter_set.add_filter_list(&raw_list, ParseOptions::default());
+    filter_set.add_filter_list(raw_list, ParseOptions::default());
     Engine::new_with_filter_set(filter_set)
 }
 

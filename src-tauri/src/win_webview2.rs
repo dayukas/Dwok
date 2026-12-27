@@ -460,7 +460,7 @@ mod imp {
 
                     let decision = {
                         let state = perm_app.state::<AppState>();
-                        if let Ok(guard) = state.inner.lock() {
+                        let resolved = if let Ok(guard) = state.inner.lock() {
                             if let Some(session_val) = guard
                                 .session_permissions
                                 .get(&origin)
@@ -479,7 +479,8 @@ mod imp {
                             }
                         } else {
                             "deny".to_string()
-                        }
+                        };
+                        resolved
                     };
 
                     if decision == "allow" {
