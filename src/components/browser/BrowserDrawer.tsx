@@ -1387,6 +1387,7 @@ export function BrowserDrawer({
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {(
                   [
+                    { id: 'diynosk-crimson', label: 'Dwok Crimson' },
                     { id: 'chrome-dark', label: 'Chrome Dark' },
                     { id: 'obsidian', label: 'Obsidian Dark' },
                     { id: 'pure-black', label: 'Pure Black' },
@@ -1399,8 +1400,17 @@ export function BrowserDrawer({
                       key={t.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => onUpdateSettings({ theme: t.id })}
+                      onClick={() =>
+                        onUpdateSettings({
+                          theme: t.id,
+                          ...(t.id === 'diynosk-crimson'
+                            ? { accentColor: '#C81E45' }
+                            : {}),
+                        })
+                      }
                       className={`h-9 rounded-lg border text-xs font-medium ${
+                        t.id === 'diynosk-crimson' ? 'col-span-2' : ''
+                      } ${
                         active
                           ? 'border-[var(--diynosk-accent)] bg-[var(--diynosk-hover)]'
                           : 'border-[var(--diynosk-border)] text-[var(--diynosk-muted)] hover:text-[var(--diynosk-text)]'

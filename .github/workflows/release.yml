@@ -9,7 +9,12 @@ on:
         type: string
         default: 'v0.1.0'
       publish_release:
-        description: 'Publish artifacts to a GitHub Release (creates latest.json + .sig + .exe + .msi)'
+        description: 'Publish artifacts to a GitHub Release (creates latest.json + .sig + .exe + .msi when signed)'
+        required: false
+        type: boolean
+        default: false
+      sign_updater:
+        description: 'Sign updater artifacts using TAURI_SIGNING_PRIVATE_KEY (leave false for unsigned test builds)'
         required: false
         type: boolean
         default: false
@@ -85,6 +90,93 @@ jobs:
             fs.writeFileSync('src-tauri/Cargo.toml', updatedCargo, 'utf8');
           EOF
 
+      - name: Prepare Tauri updater signing configuration
+        shell: bash
+        env:
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_SIGN_UPDATER: ${{ inputs.sign_updater }}
+          HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          RAW_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          HAS_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: |
+          node << 'EOF'
+            const fs = require('fs');
+            const envFile = process.env.GITHUB_ENV;
+            const appendEnv = (k, v) => fs.appendFileSync(envFile, `${k}=${v}\n`, 'utf8');
+
+            const publishRelease = process.env.INPUT_PUBLISH_RELEASE === 'true';
+            const requestSign = process.env.INPUT_SIGN_UPDATER === 'true';
+            const hasKey = process.env.HAS_PRIVATE_KEY === 'true';
+            const hasPassword = process.env.HAS_PASSWORD === 'true';
+            const rawKey = (process.env.RAW_PRIVATE_KEY || '').replace(/\r\n/g, '\n').trim();
+
+            const unsignedConfigPath = 'src-tauri/tauri.unsigned.conf.json';
+            const writeUnsignedConfig = () => {
+              fs.writeFileSync(
+                unsignedConfigPath,
+                JSON.stringify({ bundle: { createUpdaterArtifacts: false } }, null, 2) + '\n',
+                'utf8'
+              );
+            };
+
+            const wantSigning = publishRelease || requestSign;
+            if (!wantSigning || !hasKey || !rawKey) {
+              if (wantSigning && (!hasKey || !rawKey)) {
+                console.log('::warning::TAURI_SIGNING_PRIVATE_KEY is not set; disabling updater signing and building unsigned installers.');
+              } else {
+                console.log('::notice::Updater signing is disabled for this run; building unsigned installers.');
+              }
+              writeUnsignedConfig();
+              appendEnv('SIGN_UPDATER', 'false');
+              appendEnv('KEY_IS_ENCRYPTED', 'false');
+              appendEnv('UNSIGNED_CONFIG_PATH', unsignedConfigPath);
+              process.exit(0);
+            }
+
+            // Detect whether the minisign secret key is password-encrypted without printing key material.
+            // Tauri v2 `signer generate` writes a Base64-encoded wrapper around:
+            //   "untrusted comment: rsign [encrypted ]secret key\n<inner_base64>"
+            // We handle both the outer-Base64 wrapper and raw multi-line key text.
+            let keyText = rawKey;
+            if (!keyText.includes('\n') && !keyText.toLowerCase().startsWith('untrusted comment:')) {
+              const maybeText = Buffer.from(keyText, 'base64').toString('utf8').replace(/\r\n/g, '\n').trim();
+              if (maybeText.toLowerCase().startsWith('untrusted comment:')) {
+                keyText = maybeText;
+              }
+            }
+
+            const lines = keyText.split('\n').map((l) => l.trim()).filter(Boolean);
+            const payloadLine = lines.find((l) => !l.toLowerCase().startsWith('untrusted comment:'));
+            if (!payloadLine) {
+              console.error('::error::TAURI_SIGNING_PRIVATE_KEY is malformed (missing Base64 key payload line).');
+              process.exit(1);
+            }
+
+            // Inner binary layout: [0..2] sig_alg ("Ed"), [2..4] kdf_alg ("Sc" when encrypted), [38..54] ops/mem limits.
+            const decoded = Buffer.from(payloadLine, 'base64');
+            if (decoded.length < 54) {
+              console.error('::error::TAURI_SIGNING_PRIVATE_KEY payload is unexpectedly short; verify the full .key file contents were pasted into the secret.');
+              process.exit(1);
+            }
+
+            const kdfAlg = decoded.subarray(2, 4).toString('latin1');
+            const limitsZero = decoded.subarray(38, 54).every((b) => b === 0);
+            const isEncrypted = kdfAlg === 'Sc' && !limitsZero;
+
+            if (isEncrypted && !hasPassword) {
+              console.error('::error::TAURI_SIGNING_PRIVATE_KEY is password-encrypted, but TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret is empty or missing. Add TAURI_SIGNING_PRIVATE_KEY_PASSWORD or use an unencrypted key.');
+              process.exit(1);
+            }
+
+            if (!isEncrypted && hasPassword) {
+              console.log('::warning::TAURI_SIGNING_PRIVATE_KEY is unencrypted, so TAURI_SIGNING_PRIVATE_KEY_PASSWORD will be ignored to prevent "Key is not encrypted" errors. You can remove the unused password secret.');
+            }
+
+            console.log(`::notice::Updater signing enabled (key encrypted: ${isEncrypted}).`);
+            appendEnv('SIGN_UPDATER', 'true');
+            appendEnv('KEY_IS_ENCRYPTED', isEncrypted ? 'true' : 'false');
+          EOF
+
       - name: Verify TypeScript & frontend build
         run: |
           npm run lint
@@ -96,9 +188,28 @@ jobs:
           cargo check --all-targets
           cargo test --lib -- --nocapture
 
-      - name: Build signed Windows installers and updater artifacts
+      - name: Build & publish signed Windows release (encrypted key)
         uses: tauri-apps/tauri-action@v0.6
-        if: ${{ inputs.publish_release }}
+        if: ${{ inputs.publish_release && env.SIGN_UPDATER == 'true' && env.KEY_IS_ENCRYPTED == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tauriScript: 'npm run tauri'
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: 'Dwok ${{ env.RELEASE_TAG }}'
+          releaseBody: |
+            Windows desktop release of Dwok Browser (${{ env.RELEASE_TAG }}).
+
+            Includes signed NSIS (`.exe`), WiX (`.msi`), `.sig` signatures, and `latest.json` updater manifest.
+          releaseDraft: false
+          prerelease: false
+          updaterJsonPreferNsis: true
+
+      - name: Build & publish signed Windows release (unencrypted key)
+        uses: tauri-apps/tauri-action@v0.6
+        if: ${{ inputs.publish_release && env.SIGN_UPDATER == 'true' && env.KEY_IS_ENCRYPTED == 'false' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -114,18 +225,48 @@ jobs:
           prerelease: false
           updaterJsonPreferNsis: true
 
-      - name: Build Windows installers (artifact only, no GitHub Release)
-        if: ${{ !inputs.publish_release }}
+      - name: Build & publish unsigned Windows release (no updater key)
+        uses: tauri-apps/tauri-action@v0.6
+        if: ${{ inputs.publish_release && env.SIGN_UPDATER != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: 'npm run tauri'
+          args: --config src-tauri/tauri.unsigned.conf.json
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: 'Dwok ${{ env.RELEASE_TAG }} (Unsigned)'
+          releaseBody: |
+            Unsigned Windows desktop test release of Dwok Browser (${{ env.RELEASE_TAG }}).
+
+            Built without `TAURI_SIGNING_PRIVATE_KEY`; updater signatures (`.sig`) and `latest.json` are omitted.
+          releaseDraft: false
+          prerelease: true
+          updaterJsonPreferNsis: true
+
+      - name: Build signed Windows installers (artifact only, encrypted key)
+        if: ${{ !inputs.publish_release && env.SIGN_UPDATER == 'true' && env.KEY_IS_ENCRYPTED == 'true' }}
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned preview installers."
-            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          } else {
-            npx tauri build
-          }
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build
+
+      - name: Build signed Windows installers (artifact only, unencrypted key)
+        if: ${{ !inputs.publish_release && env.SIGN_UPDATER == 'true' && env.KEY_IS_ENCRYPTED == 'false' }}
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build
+
+      - name: Build unsigned Windows installers (artifact only)
+        if: ${{ !inputs.publish_release && env.SIGN_UPDATER != 'true' }}
+        shell: pwsh
+        run: npm run tauri build -- --config src-tauri/tauri.unsigned.conf.json
+
+      - name: Clean up temporary unsigned config
+        if: always()
+        shell: bash
+        run: rm -f src-tauri/tauri.unsigned.conf.json
 
       - name: Upload installer & updater artifacts
         uses: actions/upload-artifact@v4

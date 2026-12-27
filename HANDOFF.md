@@ -313,3 +313,22 @@
   1. In GitHub → **Settings → Secrets and variables → Actions**, add **`TAURI_SIGNING_PRIVATE_KEY`** (provided separately in chat; leave **`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`** empty or omit).
   2. Push changes to `main` and trigger **Build & Release Windows** manually (`workflow_dispatch`) with `publish_release: false` first to confirm `cargo check`, `cargo test --lib`, NSIS/MSI bundling, and updater signing succeed on `windows-latest`.
   3. Run a smoke test of the downloaded artifact on Windows, then re-run (or tag `v0.1.0`) with `publish_release: true` to publish the signed GitHub Release and `latest.json`.
+
+## 23. Turn 25 CI Updater Signing Fix & Dwok Crimson Default
+- **GitHub Actions Updater Signing Fix (`.github/workflows/release.yml`):**
+  - Fixed `failed to decode secret key: incorrect updater private key password: Key is not encrypted` by adding a pre-build Node inspection step (`Prepare Tauri updater signing configuration`) that unwraps Tauri v2's outer Base64 key wrapper when present and reads the inner minisign header (`kdf_alg` + `kdf_opslimit`/`kdf_memlimit`) without printing any secret material:
+    - **Unencrypted key:** omits `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` completely (even if left set in GitHub Secrets) and logs a `::warning::` so the CLI never hits `Key is not encrypted`.
+    - **Encrypted key:** passes `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and fails fast before compiling Rust if the secret is missing.
+    - **Unsigned builds:** added optional `sign_updater` input (`default: false`); when disabled or `TAURI_SIGNING_PRIVATE_KEY` is empty, writes a temporary `src-tauri/tauri.unsigned.conf.json` (`{"bundle":{"createUpdaterArtifacts":false}}`) instead of brittle inline `pwsh` JSON quoting, cleans it up in `if: always()`, and omits updater signing cleanly for both artifact-only and release builds.
+  - Rotated to a new password-encrypted Tauri v2 signing keypair (public key ID **`25DB6F5E66562259`**) and updated `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Private key and password are **never** stored in the repo.
+  - Verified the real generated keypair end-to-end with `@tauri-apps/cli` (`tauri signer sign` succeeds with the password, fails without/wrong password) and verified the workflow detector returns `SIGN_UPDATER=true, KEY_IS_ENCRYPTED=true` with password and fails fast without it.
+- **Dwok Crimson Default Theme (`index.html`, `src/components/browser/BrowserDrawer.tsx`):**
+  - Confirmed `diynosk-crimson` (`Dwok Crimson` — `"Obsidian & crimson"`, `#09090d` background, `#C81E45` accent) is the default across `src/utils/browserState.ts`, `src/utils/themes.ts`, `src/utils/extensions.ts`, `src/index.css`, and `src-tauri/src/models.rs`.
+  - Added `data-theme="diynosk-crimson"` to `<html>` in `index.html` to eliminate flash of wrong theme before hydration.
+  - Added `Dwok Crimson` as the primary (`col-span-2`) theme option inside `BrowserDrawer.tsx`'s quick settings panel (resets accent to `#C81E45` when selected).
+- **Verification:**
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`) passed with zero errors.
+  - Headless Chromium check (`1440x900`) confirmed fresh-load `data-theme="diynosk-crimson"`, `--diynosk-accent: #c81e45`, `--diynosk-bg: #09090d`, 0 console errors, 0 horizontal overflow, and `Dwok Crimson` (`Obsidian & crimson`) active in Settings → Appearance.
+  - Note: 2 unrelated pre-existing assertions remain in `src/utils/browserState.test.ts` (`showDownloadsButton` contextual default from Turn 14) and `src/utils/features.test.ts` (`BUILTIN_EXTENSIONS` emptied in Turn 24); both `diynosk-crimson` assertions pass.
+  - Next step: update **both** `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in GitHub → **Settings → Secrets and variables → Actions**, push the updated `src-tauri/tauri.conf.json` and `.github/workflows/release.yml`, and run the Windows workflow.
+
