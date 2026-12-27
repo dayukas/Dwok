@@ -1,116 +1,100 @@
-# HANDOFF.md — Diynosk
+# HANDOFF.md — Diynosk (`dayukas/Dwok`)
 
-> Living handoff doc for seamless AI Studio account switching. **Update at the end of every session or meaningful feature/fix/release.** Never store secrets, tokens, cookies, emails, or private keys here.
-
-Last updated: 2026-12-26
+> **Living document.** Update this file at the end of every session or meaningful feature, fix, or release so any AI Studio account can resume immediately with full context. Never write secret values, API keys, tokens, cookies, emails, or private keys here.
 
 ---
 
 ## 1. Project Overview
-- **App name:** Diynosk (`metadata.json` name: `Diynosk`, `package.json` name: `react-example`)
-- **Description:** Landing and interactive architecture preview site for **Diynosk**, a planned Rust-engine web browser focused on speed, parallel CSS layout, and memory-safe sandboxing.
-- **Current version:** `0.0.0` (private pre-alpha marketing/modeling web app)
-- **GitHub repo:** `https://github.com/dayukas/Dwok` (imported as `dayukas/Dwok`; no `.git` remote present inside container)
-- **Target platforms:**
-  - **Implemented today:** Web SPA only (React 19 + Vite 8 + Tailwind CSS v4 + TypeScript 7).
-  - **Planned / referenced in UI copy only (NOT in this repo):** Desktop Rust browser engine / Tauri / native crates (`crates/diynosk-*` snippets in `src/data/diynosk.ts` are illustrative copy only; no `Cargo.toml`, `src-tauri/`, or `.github/workflows/` exist here).
-- **AI Studio Preview URLs:** Managed per AI Studio session/account; do not hardcode personal session URLs.
+
+- **Product:** Diynosk — marketing & interactive architecture preview site for a planned Rust-engine web browser (speed, parallel CSS layout, memory-safe sandboxing).
+- **Repo URL:** `https://github.com/dayukas/Dwok`
+- **Current Version:** `0.0.0` (`package.json` name is still placeholder `"react-example"`).
+- **Stack:** React 19, TypeScript 7, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`.
+- **Target Platform (current repo):** Web SPA (static client-side Vite build served on port `3000`, host `0.0.0.0`).
+- **Planned Browser Targets (copy/roadmap only):** Linux (`x86_64` & `ARM64`), macOS (Apple Silicon & Intel), Windows 11/10.
+- **Not in this repo yet:** No Rust/Cargo workspace, no `src-tauri/` (Tauri v2), no backend server (`server.ts`), no database, and no `.github/workflows/`.
 
 ---
 
 ## 2. Key Architecture & Important Files
 
-Pure client-side SPA. No backend server (`server.ts` does not exist), no database, no auth, no runtime AI API calls.
-
-### Root Config & Entry
-- `package.json` — Scripts: `dev` (`vite --port=3000 --host=0.0.0.0`), `build` (`vite build`), `preview`, `clean`, `lint` (`tsc --noEmit`). Note: `express`, `dotenv`, `@google/genai` are installed from template defaults but unused in `src/`.
-- `vite.config.ts` — React + Tailwind v4 plugins, `copy-unbundled-src-assets` build plugin (copies `src/assets` → `dist/src/assets` so `/src/assets/images/...` root-relative URLs work in production), `optimizeDeps.include` for React/Lucide, `@` alias → repo root, `server: { host: '0.0.0.0', port: 3000, allowedHosts: true as const }`, conditional `DISABLE_HMR` handling.
-- `tsconfig.json` — `ES2022`, `moduleResolution: "bundler"`, `allowImportingTsExtensions: true`, `noEmit: true`, `types: ["vite/client"]`.
-- `index.html` — Google Fonts (`Bricolage Grotesque`, `DM Sans`, `JetBrains Mono`), SEO/OpenGraph metadata synced to `metadata.json`, light `#F6F7F9` body theme.
-- `metadata.json` — Name `Diynosk`, description, `majorCapabilities: ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]`.
-- `.env.example` — Placeholder only (`GEMINI_API_KEY=`).
-
-### Frontend Structure (`src/`)
-- `src/main.tsx` — Mounts `<App />` into `#root`.
-- `src/index.css` — `@import "tailwindcss";`, font theme tokens, `font-mono-tabular`, `prefers-reduced-motion`, custom `.diynosk-slider` range styles.
-- `src/App.tsx` — Single-page vertical layout: `Header` → `HeroSection` → `EngineSection` → `BenchmarkSection` → `SecuritySection` → `RoadmapWaitlistSection` → `Footer`.
-- `src/components/Header.tsx` — Sticky nav (`#engine`, `#benchmarks`, `#security`, `#roadmap`, `#waitlist`) with responsive mobile drawer.
-- `src/components/HeroSection.tsx` — Headline, CTAs, hero hardware visual, 4-column `HERO_METRICS` strip.
-- `src/components/EngineSection.tsx` — 4-stage interactive tablist (`parser`, `layout`, `sandbox`, `compositor`) displaying legacy vs Rust comparison, illustrative Rust snippet (`Rust 2024`), schematic image, and execution lane bars.
-- `src/components/BenchmarkSection.tsx` — Interactive modeling widget with 4 suites (`speedometer`, `startup`, `memory`, `css`) and 10–200 tab workload slider (`step={10}`, default `40`). Renders scaled bars, advantage delta, and comparison table.
-- `src/components/SecuritySection.tsx` — Dark (`#111317`) section comparing 4 exploit classes (`uaf`, `overflow`, `datarace`, `extension`) plus 2 architecture cards.
-- `src/components/RoadmapWaitlistSection.tsx` — 4-phase roadmap (`Q1 2027`–`Q4 2027`) + waitlist form persisted **locally** in `localStorage` under `diynosk_waitlist_entry_v1` (with validation, deterministic queue position, edit/reset flow).
-- `src/components/ResilientImage.tsx` — `<img>` wrapper with `referrerPolicy="no-referrer"` and styled fallback UI on load error.
-- `src/components/Footer.tsx` — Brand tagline, section anchor links, copyright.
-
-### Data, Logic & Tests
-- `src/data/diynosk.ts` — Static copy, asset path map (`ASSETS`), `HERO_METRICS`, `PIPELINE_STAGES`, `EXPLOIT_COMPARISONS`, `ROADMAP_MILESTONES`.
-- `src/utils/benchmarks.ts` — Pure benchmark modeling (`clampTabCount`, `computeBenchmarkRows`, `formatAdvantageSummary`, `formatMetricValue`, `BENCHMARK_SUITES`).
-- `src/utils/waitlist.ts` — Waitlist validation, deterministic queue hash (`1120 + hash`), entry builder, OS label formatter, safe `localStorage` JSON parser.
-- `src/utils/benchmarks.test.ts` & `src/utils/waitlist.test.ts` — `node:test` + `node:assert/strict` unit tests (10 total).
-- `src/assets/images/` — 4 bundled JPEGs referenced via `/src/assets/images/...`:
-  - `diynosk_hero_hardware_1798333818507.jpg`
-  - `diynosk_rust_core_1798333818293.jpg`
-  - `diynosk_sandbox_isolation_1798333818888.jpg`
-  - `diynosk_compositor_layers_1798333818899.jpg`
+| Path | Responsibility |
+| --- | --- |
+| `index.html` | HTML entry point, SEO/OpenGraph metadata, Google Fonts (`Bricolage Grotesque`, `DM Sans`, `JetBrains Mono`). |
+| `metadata.json` | AI Studio app metadata (`name: "Diynosk"`, `majorCapabilities: ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]`). |
+| `vite.config.ts` | React + Tailwind plugins, `@` path alias, `DISABLE_HMR` toggle, and custom `copy-unbundled-src-assets` build plugin. |
+| `tsconfig.json` | TypeScript config (`ES2022`, `react-jsx`, `noEmit: true`, `types: ["vite/client"]`). |
+| `src/index.css` | Tailwind v4 `@import "tailwindcss"`, `@theme` font tokens, reduced-motion rules, custom `.diynosk-slider` styling. |
+| `src/main.tsx` | Mounts `<App />` to `#root`. |
+| `src/App.tsx` | Single-page layout shell composing Header → Hero → Engine → Benchmark → Security → Roadmap/Waitlist → Footer. |
+| `src/data/diynosk.ts` | All static copy, `ASSETS` image paths, `HERO_METRICS`, `PIPELINE_STAGES` (illustrative Rust snippets & thread lanes), `EXPLOIT_COMPARISONS`, `ROADMAP_MILESTONES`. |
+| `src/components/Header.tsx` | Sticky header with desktop nav, Waitlist CTA, and mobile drawer menu. |
+| `src/components/HeroSection.tsx` | Hero headline, CTAs, hardware image preview, 4-column metric strip. |
+| `src/components/EngineSection.tsx` | 4-tab interactive pipeline inspector (`parser`, `layout`, `sandbox`, `compositor`) with illustrative Rust code panel and execution profile bars. |
+| `src/components/BenchmarkSection.tsx` | Interactive benchmark modeler (`speedometer`, `startup`, `memory`, `css`) with 10–200 tab workload slider, bar chart, and comparison table. |
+| `src/components/SecuritySection.tsx` | Dark-theme vulnerability class tabs (`uaf`, `overflow`, `datarace`, `extension`) comparing legacy C++ vs Diynosk Rust + 2 isolation cards. |
+| `src/components/RoadmapWaitlistSection.tsx` | 4-phase 2027 roadmap timeline + early-access waitlist form persisted to `localStorage`. |
+| `src/components/Footer.tsx` | Minimal footer with section links. |
+| `src/components/ResilientImage.tsx` | `<img>` wrapper with `referrerPolicy="no-referrer"` and graceful fallback card on load error. |
+| `src/utils/benchmarks.ts` | Pure functions for clamping tab count (`10–200`), computing modeled engine rows, advantage summaries, and unit formatting (`MB`/`GB`, `ms`, `pts`). |
+| `src/utils/benchmarks.test.ts` | Unit tests (`node:test` + `node:assert/strict`) for benchmark helpers. |
+| `src/utils/waitlist.ts` | Validation, deterministic email-hash queue position (`1120 + hash`), OS labels, and safe `localStorage` payload parsing (`diynosk_waitlist_entry_v1`). |
+| `src/utils/waitlist.test.ts` | Unit tests (`node:test` + `node:assert/strict`) for waitlist helpers. |
+| `src/assets/images/` | 4 JPEG assets referenced via root-relative paths in `src/data/diynosk.ts`. |
 
 ---
 
 ## 3. Current Status
 
 ### Completed & Working
-- GitHub import migration completed (2026-12-26).
-- `vite.config.ts` configured for AI Studio proxy (`host: '0.0.0.0'`, `port: 3000`, `allowedHosts: true as const`).
-- `.env.example` created with `GEMINI_API_KEY=` placeholder.
-- Production build passes (`npm run build` / `compile_applet`).
-- TypeScript typecheck passes cleanly (`npm run lint` → `tsc --noEmit`).
-- Unit tests pass: `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts` (**10/10 passing**).
-- Full landing page UI, interactive engine pipeline tabs, benchmark workload slider, security exploit tabs, and localStorage waitlist form all implemented.
+- Imported from `dayukas/Dwok` and migrated to AI Studio npm workflow (`bun.lock` removed).
+- Dependencies installed via npm; zero native addons, DB clients, or platform SDKs present.
+- `vite build` passes cleanly; all 4 JPEG images are copied to `dist/src/assets/images/`.
+- `tsc --noEmit` (`npm run lint`) passes with zero errors.
+- All 10 unit tests pass (`npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`).
+- Full responsive landing page implemented with accessible tabs, slider, mobile menu, reduced-motion handling, and local waitlist confirmation/edit flow.
 
 ### In Progress
 - None (repo is in a clean, deployable baseline state).
 
 ### Exact Next Steps
-Pick based on product priority:
-1. **Real waitlist persistence (optional):** Currently waitlist submissions are saved only to browser `localStorage` with a deterministic hash queue position. If real signups are needed across users, add Express backend route(s) or Firebase Firestore / Cloud SQL.
-2. **Real repo/CI setup (if syncing back to GitHub):** Add a `test` script in `package.json` (`"test": "tsx --test src/utils/*.test.ts"`) and optionally GitHub Actions CI running `npm run lint`, `npm test`, and `npm run build`.
-3. **Unused dependency cleanup (optional):** `@google/genai`, `express`, and `dotenv` are unused right now; only remove if intentionally stripping AI Studio server template capabilities.
-4. **Native/Rust repo work (not yet started here):** Any real Diynosk Rust engine crates or Tauri desktop shell belong in a separate or expanded workspace when ready.
+1. **Waitlist persistence (if real signups are needed):** Currently saves to browser `localStorage` only. Provision a backend/database (e.g., Firestore or Cloud SQL) and replace the local hash stub if real cohort collection is desired.
+2. **Housekeeping (optional):** Rename `"name": "react-example"` in `package.json`, add a `"test": "tsx --test src/utils/*.test.ts"` script, and remove unused deps (`@google/genai`, `express`, `dotenv`, `@types/express`) if no server/AI routes will be added.
+3. **Verify copy before public launch:** Benchmark figures and `crates/diynosk-*/src/lib.rs` snippets are modeled targets / illustrative examples — clearly marked as such in the UI. Keep that honesty intact until real benchmarks publish.
 
 ---
 
-## 4. Known Bugs, Gotchas & Build Lessons Learned
-- **`vite.config.ts` `allowedHosts` TypeScript error:** Inside `defineConfig(() => ({ ... }))`, `allowedHosts: true` widens to `boolean` and fails `tsc --noEmit` (Vite expects `true | string[] | undefined`). **Always keep `allowedHosts: true as const`.**
-- **`bun.lock` auto-regeneration:** Deleting `bun.lock` during migration succeeded, but running AI Studio's `install_applet_dependencies` regenerates `bun.lock` automatically (package manager backend uses Bun under the hood). Do not fight it in loops.
-- **Image asset paths in production:** `src/data/diynosk.ts` uses root-relative `/src/assets/images/...` strings rather than ES imports. Do **not** remove the `copy-unbundled-src-assets` plugin in `vite.config.ts`, or images will 404 in `dist/`.
-- **Test runner:** `package.json` has no `"test"` script and tests use `node:test` on `.ts` files. Run them with `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`.
-- **HMR disabled:** AI Studio sets `DISABLE_HMR=true`. Ignore WebSocket errors; use `restart_dev_server` after config changes.
-- **Illustrative data only:** Benchmark numbers (`src/utils/benchmarks.ts`), hero metrics (`src/data/diynosk.ts`), and waitlist queue numbers (`src/utils/waitlist.ts`) are modeled/projected client-side targets — keep UI disclaimers transparent.
-- **`.gitignore`:** Ignores `node_modules/`, `build/`, `dist/`, `coverage/`, `.DS_Store`, `*.log`, `.env*` (except `!.env.example`).
+## 4. Known Bugs, Gotchas & Build/CI Lessons
+
+- **Do NOT remove `copy-unbundled-src-assets` from `vite.config.ts`:** `src/data/diynosk.ts` references images via string paths (`/src/assets/images/*.jpg`), not ES imports. Removing that plugin will cause 404s on every image in `dist/` production builds.
+- **No `npm test` script:** Tests live in `src/utils/*.test.ts` and use `node:test`. Run them explicitly with `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`.
+- **Package manager:** Repo originally had `bun.lock`. AI Studio requires **npm only** — do not re-introduce `bun.lock`, `pnpm-lock.yaml`, or `yarn.lock`.
+- **Unused template dependencies:** `package.json` includes `@google/genai`, `express`, `dotenv`, and `@types/express`, and `metadata.json` lists `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`, though zero server or Gemini calls exist yet.
+- **`tsconfig.json` types:** Only `"vite/client"` is included in `"types"`. If you add Node-only code or expand `*.test.ts` with globals not covered by `node:*` imports, verify `npm run lint` (`tsc --noEmit`) stays green.
+- **HMR disabled:** AI Studio sets `DISABLE_HMR=true`, which disables both HMR and Vite file watching in `vite.config.ts`. Do not override this.
+- **No real CI workflows:** There is no `.github/` directory yet; CI/CD checks must be run locally (`npm run build`, `npm run lint`, `npx tsx --test src/utils/*.test.ts`).
 
 ---
 
 ## 5. Secrets & Deployment Checklist
 
-### Environment Variables (names only — never commit values)
-- `GEMINI_API_KEY` — Defined empty in `.env.example` (only needed if server-side `@google/genai` routes are later added; currently unused).
-- `DISABLE_HMR` — Set automatically by AI Studio runtime (`'true'` disables HMR and Vite watch).
+### Environment Variables (Names Only)
+- `DISABLE_HMR` — set by AI Studio runtime to disable HMR/file watching in `vite.config.ts`.
+- *No API keys, database URLs, or OAuth credentials are currently used by the app.* (`.gitignore` already ignores `.env*` while keeping `!.env.example`.)
 
-### Pre-Release / Deployment Verification
-- [ ] Run `npm run lint` (`tsc --noEmit`) — exit 0
-- [ ] Run `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts` — 10/10 pass
-- [ ] Run `npm run build` — verify `dist/` and `dist/src/assets/images/` exist
-- [ ] Confirm dev server binds `0.0.0.0:3000` with `allowedHosts: true as const`
-- [ ] Confirm no secrets or `.env` files are committed (`.env*` ignored except `.env.example`)
-- [ ] Update `HANDOFF.md` with latest changes, version, and next steps
+### Verification Commands Before Shipping / Switching Accounts
+1. `npm run lint` (`tsc --noEmit`)
+2. `npm run build` (`vite build` — confirm `dist/src/assets/images/` contains all 4 `.jpg` files)
+3. `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`
+4. Dev server entry: `npm run dev` (`vite --port=3000 --host=0.0.0.0`)
 
 ---
 
 ## 6. Hard Product Constraints & Preferences
-- **Do not restyle unnecessarily:** Preserve the existing light architectural aesthetic (`#F6F7F9` ground, `#111317` dark ink/security section, `#C84B11` copper accent, `Bricolage Grotesque` / `DM Sans` / `JetBrains Mono`).
-- **Keep copy honest:** Clearly frame benchmark figures as engineering targets/projections and waitlist persistence as local-only unless a real backend is added.
-- **No `window.alert` / `window.open`:** AI Studio runs inside an iframe.
-- **No API keys in client UI:** Keep any future secrets server-side only (Express `/api/*` routes) and list only variable names in `.env.example` and `HANDOFF.md`.
-- **Keep `metadata.json` name (`Diynosk`) and `majorCapabilities` intact.** Do not rename the app.
-- **Accessibility & motion:** Maintain `aria-selected`/`role="tab"`/`role="tabpanel"` semantics, `aria-invalid`/`aria-describedby` form errors, focus-visible rings, and `prefers-reduced-motion` support.
-- **Living docs rule:** Every AI Studio session must update `HANDOFF.md` after meaningful features, fixes, config changes, or releases.
+
+- **Design system:** Light slate canvas (`#F6F7F9`), crisp white cards (`#FFFFFF`), deep charcoal ink (`#111317`), burnt rust/copper accent (`#C84B11`, hover `#A93D0B`), dark security band (`#111317` / `#171A21`). Fonts: `Bricolage Grotesque` (display), `DM Sans` (body), `JetBrains Mono` (tabular metrics & code).
+- **Accessibility:** Maintain semantic `tablist`/`tab`/`tabpanel` ARIA wiring, `focus-visible` outlines, `min-h-[44px]` touch targets where applicable, `prefers-reduced-motion` support, and `ResilientImage` fallbacks.
+- **Honest labeling:** Clearly label benchmark figures as modeled engineering targets and keep waitlist disclosure accurate ("Saved locally in this preview") unless real persistence is wired.
+- **Minimal-change discipline:** Preserve the existing visual design and Tailwind v4 setup; keep edits scoped to requested features/fixes.
+- **Security & privacy:** Never commit secrets, tokens, cookies, emails, or private keys to `HANDOFF.md` or source code. Keep any future API keys server-side only.
+- **Living doc rule:** Update this `HANDOFF.md` at the end of every meaningful session, feature, bug fix, or release.
