@@ -2,8 +2,8 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use crate::models::{
-    Bookmark, BootstrapPayload, BrowserSettings, BrowserStore, ContentBounds, PinnedSite, TabMeta,
-    NEWTAB_URL,
+    Bookmark, BootstrapPayload, BrowserSettings, BrowserStore, ButtonRect, ContentBounds,
+    PinnedSite, TabMeta, NEWTAB_URL,
 };
 use crate::state::{now_millis, AppState};
 use crate::storage::save_store;
@@ -12,6 +12,7 @@ use crate::tabs::{
     sync_webview_visibility,
 };
 use crate::url_utils::resolve_omnibox_input;
+use crate::win_chrome::sync_maximize_overlay;
 
 fn active_webview_label(app: &AppHandle, tab_id: &str) -> Option<(String, bool)> {
     let state = app.state::<AppState>();
@@ -125,6 +126,23 @@ pub fn sync_content_bounds(app: AppHandle, bounds: ContentBounds) -> Result<(), 
         guard.content_bounds = bounds;
     }
     sync_webview_visibility(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sync_maximize_button_rect(
+    app: AppHandle,
+    rect: Option<ButtonRect>,
+) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.max_button_rect = rect;
+    }
+    sync_maximize_overlay(&app, rect);
     Ok(())
 }
 
@@ -271,6 +289,9 @@ pub fn update_settings(app: AppHandle, settings: BrowserSettings) -> Result<Brow
         guard.store.settings = settings;
         guard.store.clone()
     };
+    app.state::<AppState>()
+        .adblock
+        .update(snapshot.settings.adblock_enabled, &snapshot.settings.custom_blocked_domains);
     save_store(&app, &snapshot)?;
     emit_tabs_changed(&app);
     Ok(snapshot)

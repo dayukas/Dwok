@@ -1,7 +1,11 @@
+use std::sync::{Arc, RwLock};
+
+use adblock::engine::Engine;
+use adblock::lists::{FilterSet, ParseOptions};
 use url::Url;
 
-/// Compact built-in tracker and advertising host list.
-/// Matched against exact domain and parent subdomains with zero heap churn.
+/// Compact built-in tracker and advertising host list compiled into Brave's
+/// FlatBuffers-backed `adblock-rust` engine for low-RAM sub-resource blocking.
 const BUILTIN_BLOCKED_DOMAINS: &[&str] = &[
     "doubleclick.net",
     "googlesyndication.com",
@@ -35,9 +39,125 @@ const BUILTIN_BLOCKED_DOMAINS: &[&str] = &[
     "pubmatic.com",
 ];
 
+fn normalize_domain(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches("||")
+        .trim_end_matches('^')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+fn build_filter_rules(custom_domains: &[String]) -> Vec<String> {
+    let mut rules = Vec::with_capacity(BUILTIN_BLOCKED_DOMAINS.len() + custom_domains.len());
+    for domain in BUILTIN_BLOCKED_DOMAINS {
+        rules.push(format!("||{domain}^"));
+    }
+    for raw in custom_domains {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Preserve full ABP rules (e.g. `||example.com^`, `@@allowlist`) as-is.
+        if trimmed.starts_with("||") || trimmed.starts_with("@@") || trimmed.contains('/') {
+            rules.push(trimmed.to_string());
+        } else {
+            let clean = normalize_domain(trimmed);
+            if !clean.is_empty() {
+                rules.push(format!("||{clean}^"));
+            }
+        }
+    }
+    rules
+}
+
+fn compile_engine(custom_domains: &[String]) -> Engine {
+    let rules = build_filter_rules(custom_domains);
+    let mut filter_set = FilterSet::new(true);
+    filter_set.add_filters(&rules, ParseOptions::default());
+    Engine::new_with_filter_set(filter_set)
+}
+
+struct AdblockSnapshot {
+    enabled: bool,
+    custom_signature: Vec<String>,
+    engine: Arc<Engine>,
+}
+
+/// Thread-safe, read-optimized wrapper around Brave's `adblock-rust` `Engine`.
+/// Recompiles only when custom rules change—never on individual network requests.
+#[derive(Clone)]
+pub struct AdblockRuntime {
+    inner: Arc<RwLock<AdblockSnapshot>>,
+}
+
+impl AdblockRuntime {
+    pub fn new(enabled: bool, custom_domains: &[String]) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(AdblockSnapshot {
+                enabled,
+                custom_signature: custom_domains.to_vec(),
+                engine: Arc::new(compile_engine(custom_domains)),
+            })),
+        }
+    }
+
+    pub fn update(&self, enabled: bool, custom_domains: &[String]) {
+        let needs_rebuild = {
+            let Ok(guard) = self.inner.read() else {
+                return;
+            };
+            guard.custom_signature != custom_domains
+        };
+
+        if needs_rebuild {
+            let next_engine = Arc::new(compile_engine(custom_domains));
+            if let Ok(mut guard) = self.inner.write() {
+                guard.enabled = enabled;
+                guard.custom_signature = custom_domains.to_vec();
+                guard.engine = next_engine;
+            }
+        } else if let Ok(mut guard) = self.inner.write() {
+            guard.enabled = enabled;
+        }
+    }
+
+    /// Evaluates a sub-resource or document request via `adblock-rust`.
+    /// Returns `Some(label)` (matched host or filter) when the request should be blocked.
+    pub fn check_network_request(
+        &self,
+        url: &str,
+        source_url: &str,
+        request_type: &str,
+    ) -> Option<String> {
+        let (enabled, engine) = {
+            let Ok(guard) = self.inner.read() else {
+                return None;
+            };
+            if !guard.enabled {
+                return None;
+            }
+            (guard.enabled, Arc::clone(&guard.engine))
+        };
+        if !enabled {
+            return None;
+        }
+
+        let result = engine.check_network_urls(url, source_url, request_type);
+        if result.matched && result.exception.is_none() {
+            let label = Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .or(result.filter)
+                .unwrap_or_else(|| "tracker".to_string());
+            return Some(label);
+        }
+        None
+    }
+}
+
 fn matches_domain(host: &str, rule: &str) -> bool {
-    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let r = rule.trim().trim_end_matches('.').to_ascii_lowercase();
+    let h = normalize_domain(host);
+    let r = normalize_domain(rule);
     if r.is_empty() {
         return false;
     }
@@ -52,7 +172,7 @@ fn matches_domain(host: &str, rule: &str) -> bool {
     false
 }
 
-/// Returns `Some(matched_domain)` when navigation should be blocked by the domain filter.
+/// Fast domain check used for top-level navigation and popup filtering.
 pub fn blocked_domain_for_url(
     url: &Url,
     enabled: bool,
@@ -70,8 +190,11 @@ pub fn blocked_domain_for_url(
     }
 
     for rule in custom_domains {
+        if rule.trim().starts_with("@@") {
+            continue;
+        }
         if matches_domain(host, rule) {
-            return Some(rule.trim().to_ascii_lowercase());
+            return Some(normalize_domain(rule));
         }
     }
 
@@ -106,5 +229,40 @@ mod tests {
             blocked_domain_for_url(&u, true, &custom),
             Some("example.com".to_string())
         );
+    }
+
+    #[test]
+    fn adblock_engine_blocks_subresource_requests() {
+        let runtime = AdblockRuntime::new(true, &["tracker.example".to_string()]);
+        assert!(runtime
+            .check_network_request(
+                "https://stats.doubleclick.net/collect.js",
+                "https://www.rust-lang.org/",
+                "script"
+            )
+            .is_some());
+        assert!(runtime
+            .check_network_request(
+                "https://cdn.tracker.example/pixel.png",
+                "https://www.rust-lang.org/",
+                "image"
+            )
+            .is_some());
+        assert!(runtime
+            .check_network_request(
+                "https://www.rust-lang.org/static/styles/app.css",
+                "https://www.rust-lang.org/",
+                "stylesheet"
+            )
+            .is_none());
+
+        runtime.update(false, &["tracker.example".to_string()]);
+        assert!(runtime
+            .check_network_request(
+                "https://stats.doubleclick.net/collect.js",
+                "https://www.rust-lang.org/",
+                "script"
+            )
+            .is_none());
     }
 }

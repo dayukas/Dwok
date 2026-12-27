@@ -5,6 +5,8 @@ mod state;
 mod storage;
 mod tabs;
 mod url_utils;
+mod win_chrome;
+mod win_webview2;
 
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
@@ -36,11 +38,14 @@ pub fn run() {
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                // `shadow(true)` restores Windows 11 rounded corners and 1px frame border
+                // on frameless windows; `min_inner_size <= 500` lets Snap Layouts bind all zones.
                 let Ok(window) = WindowBuilder::new(&handle, "main")
                     .title("Diynosk")
                     .inner_size(initial_width, initial_height)
-                    .min_inner_size(900.0, 600.0)
+                    .min_inner_size(480.0, 480.0)
                     .decorations(false)
+                    .shadow(true)
                     .resizable(true)
                     .center()
                     .build()
@@ -82,6 +87,7 @@ pub fn run() {
             commands::tab_reload,
             commands::tab_go_home,
             commands::sync_content_bounds,
+            commands::sync_maximize_button_rect,
             commands::set_overlay_open,
             commands::add_bookmark,
             commands::remove_bookmark,

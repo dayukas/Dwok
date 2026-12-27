@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowserSettings,
   BrowserStore,
+  ButtonRect,
   ContentBounds,
   DownloadItem,
   DrawerTab,
   NEWTAB_URL,
+  ShortcutAction,
   TabMeta,
   UpdateCheckState,
 } from '../../types/browser';
@@ -98,6 +100,7 @@ export function BrowserShell() {
   const [addressValue, setAddressValue] = useState('');
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [maxButtonHovered, setMaxButtonHovered] = useState(false);
   const [navStacks, setNavStacks] = useState<Record<string, PreviewNavStack>>({});
 
   // Initialize activeTabId for preview tab
@@ -157,6 +160,9 @@ export function BrowserShell() {
       desktopBridge.subscribeBlocked(({ domain, totalBlocked }) => {
         setStore((prev) => ({ ...prev, totalBlocked }));
         setNotice(`Blocked tracker: ${domain}`);
+      }),
+      desktopBridge.subscribeMaxButtonHover((hovered) => {
+        setMaxButtonHovered(hovered);
       }),
     ]).then((fns) => {
       if (!mounted) {
@@ -537,7 +543,84 @@ export function BrowserShell() {
     setUpdateState(result);
   }, []);
 
-  // Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab, Ctrl+R, Ctrl+B, Ctrl+H, Ctrl+D, Escape
+  const handleSyncMaxButtonRect = useCallback(
+    (rect: ButtonRect | null) => {
+      if (!isDesktop) return;
+      desktopBridge.syncMaximizeButtonRect(rect).catch(() => {});
+    },
+    [isDesktop]
+  );
+
+  const runShortcut = useCallback(
+    (action: ShortcutAction) => {
+      switch (action) {
+        case 'new-tab':
+          handleNewTab();
+          break;
+        case 'close-tab':
+          if (activeTabId) handleCloseTab(activeTabId);
+          break;
+        case 'focus-omnibox':
+          omniboxRef.current?.focus();
+          omniboxRef.current?.select();
+          break;
+        case 'reload':
+          handleReload();
+          break;
+        case 'toggle-sidebar':
+          setSidebarOpen((prev) => !prev);
+          break;
+        case 'toggle-history':
+          setDrawer((prev) => (prev === 'history' ? null : 'history'));
+          break;
+        case 'toggle-bookmark':
+          handleToggleBookmark();
+          break;
+        case 'next-tab': {
+          const nextId = cycleTabId(tabs, activeTabId, 1);
+          if (nextId) handleSelectTab(nextId);
+          break;
+        }
+        case 'prev-tab': {
+          const nextId = cycleTabId(tabs, activeTabId, -1);
+          if (nextId) handleSelectTab(nextId);
+          break;
+        }
+      }
+    },
+    [
+      activeTabId,
+      handleCloseTab,
+      handleNewTab,
+      handleReload,
+      handleSelectTab,
+      handleToggleBookmark,
+      tabs,
+    ]
+  );
+
+  // Forwarded shortcuts emitted from Windows WebView2 child tabs via AcceleratorKeyPressed.
+  useEffect(() => {
+    if (!isDesktop) return;
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+    desktopBridge
+      .subscribeShortcut(({ action }) => runShortcut(action))
+      .then((fn) => {
+        if (mounted) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, [isDesktop, runShortcut]);
+
+  // Keyboard shortcuts when the shell webview itself has focus
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
@@ -551,45 +634,34 @@ export function BrowserShell() {
 
       if (key === 't') {
         event.preventDefault();
-        handleNewTab();
+        runShortcut('new-tab');
       } else if (key === 'w') {
         event.preventDefault();
-        if (activeTabId) handleCloseTab(activeTabId);
+        runShortcut('close-tab');
       } else if (key === 'l') {
         event.preventDefault();
-        omniboxRef.current?.focus();
-        omniboxRef.current?.select();
+        runShortcut('focus-omnibox');
       } else if (key === 'r') {
         event.preventDefault();
-        handleReload();
+        runShortcut('reload');
       } else if (key === 'b') {
         event.preventDefault();
-        setSidebarOpen((prev) => !prev);
+        runShortcut('toggle-sidebar');
       } else if (key === 'h') {
         event.preventDefault();
-        setDrawer((prev) => (prev === 'history' ? null : 'history'));
+        runShortcut('toggle-history');
       } else if (key === 'd') {
         event.preventDefault();
-        handleToggleBookmark();
+        runShortcut('toggle-bookmark');
       } else if (event.key === 'Tab') {
         event.preventDefault();
-        const nextId = cycleTabId(tabs, activeTabId, event.shiftKey ? -1 : 1);
-        if (nextId) handleSelectTab(nextId);
+        runShortcut(event.shiftKey ? 'prev-tab' : 'next-tab');
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    activeTabId,
-    drawer,
-    handleCloseTab,
-    handleNewTab,
-    handleReload,
-    handleSelectTab,
-    handleToggleBookmark,
-    tabs,
-  ]);
+  }, [drawer, runShortcut]);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--diynosk-bg)] text-[#ECEEF2]">
@@ -600,6 +672,8 @@ export function BrowserShell() {
         sidebarOpen={sidebarOpen}
         accentColor={store.settings.accentColor}
         isDesktop={isDesktop}
+        maxButtonHovered={maxButtonHovered}
+        onSyncMaxButtonRect={handleSyncMaxButtonRect}
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}

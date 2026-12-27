@@ -1,100 +1,97 @@
-# HANDOFF.md — Diynosk (`dayukas/Dwok`)
+# Diynosk Browser — Living Handoff
 
-> **Living document.** Update this file at the end of every session or meaningful feature, fix, or release so any AI Studio account can resume immediately with full context. Never write secret values, API keys, tokens, cookies, emails, or private keys here.
-
----
+> **Maintenance Rule:** Automatically update this file at the end of every session or meaningful feature, fix, or release so any account can resume instantly without losing context. **NEVER write secret values, private keys, tokens, or cookies here.**
 
 ## 1. Project Overview
+- **Product:** **Diynosk** — fast, lightweight, obsidian-dark desktop web browser inspired by Arc and Zen Browser.
+- **Current Version:** `0.1.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`).
+- **Repository URL:** `TBD — replace YOUR_GITHUB_USER/diynosk-browser in src-tauri/tauri.conf.json -> plugins.updater.endpoints`.
+- **Target Platforms:**
+  - **Primary:** Windows 10/11 desktop (`Tauri v2.12` / `wry 0.57` + `Rust` + `WebView2`, signed NSIS `.exe` + WiX `.msi`).
+  - **Preview:** Web browser (`Vite` + `React 19` + `TypeScript` + `Tailwind v4`) with interactive mock navigation, `localStorage` persistence, and live shell/UI testing.
+- **Strategic Engine Decision:**
+  - **Now (MVP / Production):** **Tauri v2 + Wry (WebView2)** — small installers, OS-patched Chromium security, full web compatibility, capability-scoped Rust IPC.
+  - **Not CEF/Electron:** Heavy bundle bloat and manual Chromium zero-day patching overhead.
+  - **Future R&D Path:** Evaluate **Servo / Verso** (`versotile-org/verso`) only after MVP stability if dropping WebView2 becomes a priority.
 
-- **Product:** Diynosk — marketing & interactive architecture preview site for a planned Rust-engine web browser (speed, parallel CSS layout, memory-safe sandboxing).
-- **Repo URL:** `https://github.com/dayukas/Dwok`
-- **Current Version:** `0.0.0` (`package.json` name is still placeholder `"react-example"`).
-- **Stack:** React 19, TypeScript 7, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`.
-- **Target Platform (current repo):** Web SPA (static client-side Vite build served on port `3000`, host `0.0.0.0`).
-- **Planned Browser Targets (copy/roadmap only):** Linux (`x86_64` & `ARM64`), macOS (Apple Silicon & Intel), Windows 11/10.
-- **Not in this repo yet:** No Rust/Cargo workspace, no `src-tauri/` (Tauri v2), no backend server (`server.ts`), no database, and no `.github/workflows/`.
+## 2. Architecture & Important Files
 
----
-
-## 2. Key Architecture & Important Files
-
-| Path | Responsibility |
+### Rust / Tauri v2 Backend (`src-tauri/`)
+| File | Responsibility |
 | --- | --- |
-| `index.html` | HTML entry point, SEO/OpenGraph metadata, Google Fonts (`Bricolage Grotesque`, `DM Sans`, `JetBrains Mono`). |
-| `metadata.json` | AI Studio app metadata (`name: "Diynosk"`, `majorCapabilities: ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]`). |
-| `vite.config.ts` | React + Tailwind plugins, `@` path alias, `DISABLE_HMR` toggle, and custom `copy-unbundled-src-assets` build plugin. |
-| `tsconfig.json` | TypeScript config (`ES2022`, `react-jsx`, `noEmit: true`, `types: ["vite/client"]`). |
-| `src/index.css` | Tailwind v4 `@import "tailwindcss"`, `@theme` font tokens, reduced-motion rules, custom `.diynosk-slider` styling. |
-| `src/main.tsx` | Mounts `<App />` to `#root`. |
-| `src/App.tsx` | Single-page layout shell composing Header → Hero → Engine → Benchmark → Security → Roadmap/Waitlist → Footer. |
-| `src/data/diynosk.ts` | All static copy, `ASSETS` image paths, `HERO_METRICS`, `PIPELINE_STAGES` (illustrative Rust snippets & thread lanes), `EXPLOIT_COMPARISONS`, `ROADMAP_MILESTONES`. |
-| `src/components/Header.tsx` | Sticky header with desktop nav, Waitlist CTA, and mobile drawer menu. |
-| `src/components/HeroSection.tsx` | Hero headline, CTAs, hardware image preview, 4-column metric strip. |
-| `src/components/EngineSection.tsx` | 4-tab interactive pipeline inspector (`parser`, `layout`, `sandbox`, `compositor`) with illustrative Rust code panel and execution profile bars. |
-| `src/components/BenchmarkSection.tsx` | Interactive benchmark modeler (`speedometer`, `startup`, `memory`, `css`) with 10–200 tab workload slider, bar chart, and comparison table. |
-| `src/components/SecuritySection.tsx` | Dark-theme vulnerability class tabs (`uaf`, `overflow`, `datarace`, `extension`) comparing legacy C++ vs Diynosk Rust + 2 isolation cards. |
-| `src/components/RoadmapWaitlistSection.tsx` | 4-phase 2027 roadmap timeline + early-access waitlist form persisted to `localStorage`. |
-| `src/components/Footer.tsx` | Minimal footer with section links. |
-| `src/components/ResilientImage.tsx` | `<img>` wrapper with `referrerPolicy="no-referrer"` and graceful fallback card on load error. |
-| `src/utils/benchmarks.ts` | Pure functions for clamping tab count (`10–200`), computing modeled engine rows, advantage summaries, and unit formatting (`MB`/`GB`, `ms`, `pts`). |
-| `src/utils/benchmarks.test.ts` | Unit tests (`node:test` + `node:assert/strict`) for benchmark helpers. |
-| `src/utils/waitlist.ts` | Validation, deterministic email-hash queue position (`1120 + hash`), OS labels, and safe `localStorage` payload parsing (`diynosk_waitlist_entry_v1`). |
-| `src/utils/waitlist.test.ts` | Unit tests (`node:test` + `node:assert/strict`) for waitlist helpers. |
-| `src/assets/images/` | 4 JPEG assets referenced via root-relative paths in `src/data/diynosk.ts`. |
+| `Cargo.toml` | Pinned versions: `tauri ~2.12` (`unstable`), `tauri-build ~2.8`, `tauri-plugin-single-instance 2.5`, `tauri-plugin-updater 2.14`, `tauri-plugin-process 2.4`, `adblock 0.13`, `webview2-com 0.39`, `windows 0.62` (Windows target only), lean release profile (`lto = true`, `opt-level = "s"`, `strip = true`). |
+| `tauri.conf.json` | App ID `com.diynosk.browser`, `windows: []` (created in `lib.rs`), `createUpdaterArtifacts: true`, NSIS + MSI targets, `icon.ico`, updater `pubkey` & `endpoints`, strict CSP. |
+| `capabilities/default.json` | Grants IPC privileges **exclusively** to `webviews: ["shell"]`. External tab webviews (`tab-*`) receive **zero** Tauri permissions. |
+| `src/lib.rs` | Registers `single-instance` first, `updater`, `process`. Spawns frameless `main` `Window` (`.shadow(true)`, `.min_inner_size(480.0, 480.0)` for Win11 rounded corners + Snap Layouts) + `shell` child webview (`.auto_resize()`) off a worker thread. Registers `sync_maximize_button_rect`. |
+| `src/commands.rs` | All `#[tauri::command]` handlers. Tab lifecycle commands are `async fn` to avoid Windows STA deadlocks. `update_settings` live-updates `AdblockRuntime` without restarting. |
+| `src/tabs.rs` | Multi-webview manager (`Window::add_child`, shared `tabs_profile` `data_directory` + identical `TAB_BROWSER_ARGS`, `on_navigation`, `on_new_window` routing `target="_blank"` safely into new tabs, `on_document_title_changed`, `on_page_load`, `on_download`). Calls `attach_tab_webview2_hooks` and toggles `set_webview_memory_low` on visibility changes. Exports `record_blocked_event`. |
+| `src/win_webview2.rs` | `#[cfg(windows)]` WebView2 COM hooks (with clean non-Windows stubs): (1) `ICoreWebView2Controller::add_AcceleratorKeyPressed` forwards `Ctrl+T/W/L/R/B/H/D` and `Ctrl(+Shift)+Tab` to `shell` (`diynosk://shortcut`); (2) `AddWebResourceRequestedFilter` + `add_WebResourceRequested` intercepts sub-resource ads/trackers via `adblock-rust` and returns HTTP `403 Blocked`; (3) `ICoreWebView2_19::SetMemoryUsageTargetLevel` sets `LOW` for background tabs / `NORMAL` for active (never mixes `TrySuspend`). |
+| `src/win_chrome.rs` | `#[cfg(windows)]` transparent native `WS_CHILD` `WS_EX_LAYERED` overlay (`alpha = 1/255`) positioned over the custom maximize button. Returns `HTMAXBUTTON` on `WM_NCHITTEST` for native Windows 11 Snap Layouts, tracks hover via `TrackMouseEvent` (`diynosk://max-btn-hover`), and toggles maximize on `WM_NCLBUTTONUP`. Zero script injection into external tabs. |
+| `src/adblock.rs` | Thread-safe `AdblockRuntime` wrapping Brave's FlatBuffers-backed `adblock-rust` `Engine` (`FilterSet`, `ParseOptions`), recompiling only when custom rules change. Keeps pure `blocked_domain_for_url` fast check + unit tests. |
+| `src/state.rs` | `AppState` holds `Mutex<RuntimeState>` (including cached `max_button_rect`) and `AdblockRuntime` (`Arc<RwLock<...>>`). All `MutexGuard` locks are dropped before WebView2/IO calls. |
+| `src/url_utils.rs` | Omnibox resolver (`http`/`https` allowlist, blocks `javascript:`, `file:`, `data:`, `vbscript:`) + unit tests. |
+| `src/storage.rs` | Atomic local-only JSON store (`<app_data_dir>/diynosk_store.json`) via temp write + rename. |
+| `src/models.rs` | Serde models (`camelCase`) synced 1:1 with `src/types/browser.ts`, including `ButtonRect` and `ShortcutEvent`. |
+| `icons/` | Multi-size Windows `icon.ico`, `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.icns`, Appx logos. |
 
----
+### React Frontend (`src/`)
+| File | Responsibility |
+| --- | --- |
+| `src/components/browser/BrowserShell.tsx` | State orchestration, shared `runShortcut` handler for both shell `keydown` and forwarded `diynosk://shortcut` events, `diynosk://max-btn-hover` state, dual-mode Tauri vs `localStorage` preview. |
+| `src/components/browser/WindowChrome.tsx` | Custom frameless titlebar (`data-tauri-drag-region`), reports maximize button rect via `ResizeObserver` to `sync_maximize_button_rect`, reflects native Snap Layout hover state, optional horizontal top tab bar. |
+| `src/components/browser/TabSidebar.tsx` | Arc/Zen-inspired collapsible vertical tab rail + utility dock (`Bookmarks`, `History`, `Downloads`, `Settings`). |
+| `src/components/browser/OmniboxBar.tsx` | Back/Forward/Reload/Home, smart URL/search input, TLS lock, Bookmark star, Ad-Shield toggle, topbar drawer shortcuts, loading hairline. |
+| `src/components/browser/NewTabPage.tsx` | Minimal obsidian New Tab page: clock, search bar, pinned sites CRUD, accent color swatches, blocked tracker counter. |
+| `src/components/browser/WebContentView.tsx` | Measures viewport via `ResizeObserver` and calls `sync_content_bounds` on desktop; renders interactive preview pages on web. |
+| `src/components/browser/BrowserDrawer.tsx` | Slide-over panel: Bookmarks, History (filter/clear), Downloads, Settings (theme, accent, layout, search engine, homepage, adblock rules, **Check for Updates** showing `v0.1.0`). |
+| `src/lib/browserBridge.ts` | Runtime bridge (`window.__TAURI_INTERNALS__`), IPC wrappers (`syncMaximizeButtonRect`), event listeners (`subscribeShortcut`, `subscribeMaxButtonHover`), `@tauri-apps/plugin-updater` + `@tauri-apps/plugin-process`. |
+| `src/types/browser.ts` | Frontend types including `ButtonRect` and `ShortcutAction`. |
+| `src/utils/url.ts`, `adblock.ts`, `browserState.ts` | Pure logic modules covered by `node:test` suites (`*.test.ts`). |
 
-## 3. Current Status
+### CI/CD
+- `.github/workflows/release.yml`: Manual `workflow_dispatch` on `windows-latest` with `version` (SemVer like `v0.1.0`) and `publish_release` toggle. Uses `oven-sh/setup-bun@v2` (with `npm install --include=optional` fallback), BOM-free Node version stamping, `cargo test`, **`tauri-apps/tauri-action@v1`** (`updaterJsonPreferNsis: true`), unsigned artifact fallback when `TAURI_SIGNING_PRIVATE_KEY` is blank, and `upload-artifact@v4`.
 
-### Completed & Working
-- Imported from `dayukas/Dwok` and migrated to AI Studio npm workflow (`bun.lock` removed).
-- Dependencies installed via npm; zero native addons, DB clients, or platform SDKs present.
-- `vite build` passes cleanly; all 4 JPEG images are copied to `dist/src/assets/images/`.
-- `tsc --noEmit` (`npm run lint`) passes with zero errors.
-- All 10 unit tests pass (`npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`).
-- Full responsive landing page implemented with accessible tabs, slider, mobile menu, reduced-motion handling, and local waitlist confirmation/edit flow.
+## 3. Current Status & Next Steps
 
-### In Progress
-- None (repo is in a clean, deployable baseline state).
+### Completed & Verified (This Container)
+- Implemented all 6 research-backed architecture upgrades:
+  1. Windows `AcceleratorKeyPressed` shortcut forwarding from focused child tabs to `shell`.
+  2. `on_new_window` popup/`target="_blank"` handling routed safely into new Diynosk tabs.
+  3. Brave `adblock-rust` (`0.13`) engine + WebView2 `WebResourceRequested` sub-resource blocking.
+  4. Shared `tabs_profile` `data_directory` + consistent `TAB_BROWSER_ARGS` + `ICoreWebView2_19::SetMemoryUsageTargetLevel` (`LOW` for background tabs, never mixed with `TrySuspend`).
+  5. Windows 11 `.shadow(true)` + `.min_inner_size(480.0, 480.0)` + native `HTMAXBUTTON` transparent overlay (`win_chrome.rs`) synced from `WindowChrome.tsx`.
+  6. Pinned `Cargo.toml` versions (`tauri ~2.12`, `wry 0.57`, `webview2-com 0.39`, `windows 0.62`), upgraded `tauri-apps/tauri-action@v0` → `@v1`, and removed unused Turn-1 landing page files/assets.
+- Genuine Tauri v2 (`tauri-cli 2.13.1`) Ed25519 minisign updater keypair generated (`pubkey` in `tauri.conf.json`, zero private `.key` files on disk/repo).
+- Multi-size Windows `icon.ico` + PNG icons generated from bespoke Diynosk `D` icon (`diynosk_app_icon_1798334063600.jpg`).
 
-### Exact Next Steps
-1. **Waitlist persistence (if real signups are needed):** Currently saves to browser `localStorage` only. Provision a backend/database (e.g., Firestore or Cloud SQL) and replace the local hash stub if real cohort collection is desired.
-2. **Housekeeping (optional):** Rename `"name": "react-example"` in `package.json`, add a `"test": "tsx --test src/utils/*.test.ts"` script, and remove unused deps (`@google/genai`, `express`, `dotenv`, `@types/express`) if no server/AI routes will be added.
-3. **Verify copy before public launch:** Benchmark figures and `crates/diynosk-*/src/lib.rs` snippets are modeled targets / illustrative examples — clearly marked as such in the UI. Keep that honesty intact until real benchmarks publish.
+### Pending (Requires Windows CI / GitHub Repo)
+- `rustc`/`cargo` and WebView2 are **not** available in this Linux container, so `cargo test`, `win_webview2.rs` / `win_chrome.rs` COM bindings, and `adblock 0.13` compilation have **not** executed locally yet.
+- **Exact Next Steps:**
+  1. Push repo to GitHub and replace `YOUR_GITHUB_USER/diynosk-browser` in `src-tauri/tauri.conf.json`.
+  2. Add repository secret `TAURI_SIGNING_PRIVATE_KEY` (leave password secret empty unless rotated).
+  3. Trigger Actions → **Release Windows Browser (Tauri v2)** with `v0.1.0` (`publish_release: false` first to verify Rust/COM compilation & `cargo test`, then `true` to publish `latest.json` + `.sig` + `.exe` + `.msi`).
+  4. Smoke-test on Windows: `Ctrl+T/W/L/R/Tab` while focused inside an external site tab, `target="_blank"` opening new tabs, sub-resource ad blocking counter, Snap Layouts flyout on maximize hover, multi-tab resize/DPI sync, downloads, and live updater check.
+  5. **Windows Code Signing (Optional):** Consider SignPath Foundation (free for OSI OSS, strict CI runner isolation) or Azure Artifact Signing (~$9.99/mo via GitHub OIDC + `bundle.windows.signCommand`) to clear Windows SmartScreen warnings.
 
----
+## 4. Known Bugs, Gotchas & CI/Build Lessons Learned
+- **Crate Version Alignment:** `tauri ~2.12` locks `wry 0.57`, which matches `webview2-com 0.39` and `windows 0.62`. Do not bump `windows`/`webview2-com` independently without matching `wry`.
+- **Do NOT Mix `TrySuspend` and `MemoryUsageTargetLevel`:** Microsoft warns against combining them on the same WebView2 instance. Diynosk uses `MemoryUsageTargetLevel` (`LOW`/`NORMAL`) exclusively.
+- **Shared `data_directory` + `additional_browser_args` Rule:** Every tab sharing `tabs_profile` MUST pass the exact same `TAB_BROWSER_ARGS` string to avoid WebView2 `HRESULT(0x8007134f)`.
+- **Windows `add_child` Sync Deadlock:** Keep tab lifecycle commands `async fn`, spawn initial window setup on a worker thread, and spawn `create_tab_impl` on a worker thread inside `on_new_window`.
+- **WebView2 HWND Airspace:** Native child HWNDs paint above HTML/CSS overlays; keep `set_overlay_open(true)` when drawers open.
+- **Installer Type Consistency:** Keep `updaterJsonPreferNsis: true` so `latest.json` anchors on NSIS `-setup.exe`. NSIS and MSI cannot cross-update.
+- **Updater Key vs Authenticode:** `TAURI_SIGNING_PRIVATE_KEY` (v2 name, NOT v1 `TAURI_PRIVATE_KEY`) secures in-app updates only—it does NOT remove SmartScreen warnings.
+- **Windows UTF-8 BOM Trap:** Keep version stamping in `node -e` (never PowerShell 5.1 `Set-Content -Encoding UTF8`).
 
-## 4. Known Bugs, Gotchas & Build/CI Lessons
-
-- **Do NOT remove `copy-unbundled-src-assets` from `vite.config.ts`:** `src/data/diynosk.ts` references images via string paths (`/src/assets/images/*.jpg`), not ES imports. Removing that plugin will cause 404s on every image in `dist/` production builds.
-- **No `npm test` script:** Tests live in `src/utils/*.test.ts` and use `node:test`. Run them explicitly with `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`.
-- **Package manager:** Repo originally had `bun.lock`. AI Studio requires **npm only** — do not re-introduce `bun.lock`, `pnpm-lock.yaml`, or `yarn.lock`.
-- **Unused template dependencies:** `package.json` includes `@google/genai`, `express`, `dotenv`, and `@types/express`, and `metadata.json` lists `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`, though zero server or Gemini calls exist yet.
-- **`tsconfig.json` types:** Only `"vite/client"` is included in `"types"`. If you add Node-only code or expand `*.test.ts` with globals not covered by `node:*` imports, verify `npm run lint` (`tsc --noEmit`) stays green.
-- **HMR disabled:** AI Studio sets `DISABLE_HMR=true`, which disables both HMR and Vite file watching in `vite.config.ts`. Do not override this.
-- **No real CI workflows:** There is no `.github/` directory yet; CI/CD checks must be run locally (`npm run build`, `npm run lint`, `npx tsx --test src/utils/*.test.ts`).
-
----
-
-## 5. Secrets & Deployment Checklist
-
-### Environment Variables (Names Only)
-- `DISABLE_HMR` — set by AI Studio runtime to disable HMR/file watching in `vite.config.ts`.
-- *No API keys, database URLs, or OAuth credentials are currently used by the app.* (`.gitignore` already ignores `.env*` while keeping `!.env.example`.)
-
-### Verification Commands Before Shipping / Switching Accounts
-1. `npm run lint` (`tsc --noEmit`)
-2. `npm run build` (`vite build` — confirm `dist/src/assets/images/` contains all 4 `.jpg` files)
-3. `npx tsx --test src/utils/benchmarks.test.ts src/utils/waitlist.test.ts`
-4. Dev server entry: `npm run dev` (`vite --port=3000 --host=0.0.0.0`)
-
----
+## 5. Secrets & Deployment Checklist (Names Only)
+- `GITHUB_TOKEN` — Built-in Actions token (`permissions: contents: write`) for publishing GitHub Releases.
+- `TAURI_SIGNING_PRIVATE_KEY` — Required GitHub Secret containing the Ed25519 minisign private key matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — Optional password secret (empty for the initially generated key).
+- `.gitignore` blocks `*.key` (allows `*.key.pub`), `.env*` (except `.env.example`), `src-tauri/target`, and `node_modules`.
 
 ## 6. Hard Product Constraints & Preferences
-
-- **Design system:** Light slate canvas (`#F6F7F9`), crisp white cards (`#FFFFFF`), deep charcoal ink (`#111317`), burnt rust/copper accent (`#C84B11`, hover `#A93D0B`), dark security band (`#111317` / `#171A21`). Fonts: `Bricolage Grotesque` (display), `DM Sans` (body), `JetBrains Mono` (tabular metrics & code).
-- **Accessibility:** Maintain semantic `tablist`/`tab`/`tabpanel` ARIA wiring, `focus-visible` outlines, `min-h-[44px]` touch targets where applicable, `prefers-reduced-motion` support, and `ResilientImage` fallbacks.
-- **Honest labeling:** Clearly label benchmark figures as modeled engineering targets and keep waitlist disclosure accurate ("Saved locally in this preview") unless real persistence is wired.
-- **Minimal-change discipline:** Preserve the existing visual design and Tailwind v4 setup; keep edits scoped to requested features/fixes.
-- **Security & privacy:** Never commit secrets, tokens, cookies, emails, or private keys to `HANDOFF.md` or source code. Keep any future API keys server-side only.
-- **Living doc rule:** Update this `HANDOFF.md` at the end of every meaningful session, feature, bug fix, or release.
+- **Aesthetic:** Minimal obsidian-dark (`#0B0C0F`) / pure-black (`#000000`) Arc/Zen-inspired UI; zero clutter, zero neon slop, customizable accent colors.
+- **Privacy:** Local-only persistence on disk (no accounts/cloud telemetry required); built-in `adblock-rust` tracker blocker configurable on/off.
+- **Security:** `http`/`https`-only tab navigation; zero Tauri IPC capabilities exposed to external website tab webviews; never commit private signing keys.
+- **DX:** Must compile cleanly via GitHub Actions on `windows-latest` with no local Rust/Node prerequisite.
+- **Lightweight:** Keep RAM/CPU overhead minimal; prefer native WebView2 + FlatBuffers adblocking + `MemoryUsageTargetLevel::LOW` over bundled CEF/Electron.

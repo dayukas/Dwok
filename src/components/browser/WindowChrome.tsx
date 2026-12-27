@@ -1,5 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { Minus, PanelLeft, Plus, Square, X } from 'lucide-react';
-import { TabLayoutMode, TabMeta } from '../../types/browser';
+import { ButtonRect, TabLayoutMode, TabMeta } from '../../types/browser';
 import { TabIcon } from './TabIcon';
 
 const APP_ICON_SRC = '/src/assets/images/diynosk_app_icon_1798334063600.jpg';
@@ -11,6 +12,8 @@ interface WindowChromeProps {
   sidebarOpen: boolean;
   accentColor: string;
   isDesktop: boolean;
+  maxButtonHovered: boolean;
+  onSyncMaxButtonRect: (rect: ButtonRect | null) => void;
   onToggleSidebar: () => void;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
@@ -27,6 +30,8 @@ export function WindowChrome({
   sidebarOpen,
   accentColor,
   isDesktop,
+  maxButtonHovered,
+  onSyncMaxButtonRect,
   onToggleSidebar,
   onSelectTab,
   onCloseTab,
@@ -35,6 +40,31 @@ export function WindowChrome({
   onToggleMaximize,
   onCloseWindow,
 }: WindowChromeProps) {
+  const maxBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    const node = maxBtnRef.current;
+    if (!node) return;
+
+    const report = () => {
+      const r = node.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        onSyncMaxButtonRect({ x: r.left, y: r.top, width: r.width, height: r.height });
+      }
+    };
+
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(node);
+    window.addEventListener('resize', report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      onSyncMaxButtonRect(null);
+    };
+  }, [isDesktop, onSyncMaxButtonRect]);
+
   return (
     <header
       data-tauri-drag-region
@@ -146,10 +176,15 @@ export function WindowChrome({
           <Minus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
+          ref={maxBtnRef}
           type="button"
           onClick={onToggleMaximize}
           aria-label="Maximize window"
-          className="flex h-full w-11 items-center justify-center text-[#8E96A6] transition-colors hover:bg-white/8 hover:text-[#ECEEF2]"
+          className={`flex h-full w-11 items-center justify-center transition-colors ${
+            maxButtonHovered
+              ? 'bg-white/10 text-[#ECEEF2]'
+              : 'text-[#8E96A6] hover:bg-white/8 hover:text-[#ECEEF2]'
+          }`}
         >
           <Square className="h-3 w-3" aria-hidden="true" />
         </button>

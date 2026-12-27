@@ -171,6 +171,15 @@ impl Default for ContentBounds {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapPayload {
@@ -194,4 +203,10 @@ pub struct BlockedEvent {
     pub tab_id: String,
     pub domain: String,
     pub total_blocked: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutEvent {
+    pub action: String,
 }

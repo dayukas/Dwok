@@ -71,6 +71,24 @@ export interface ContentBounds {
   height: number;
 }
 
+export interface ButtonRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ShortcutAction =
+  | 'new-tab'
+  | 'close-tab'
+  | 'focus-omnibox'
+  | 'reload'
+  | 'toggle-sidebar'
+  | 'toggle-history'
+  | 'toggle-bookmark'
+  | 'next-tab'
+  | 'prev-tab';
+
 export interface BootstrapPayload {
   version: string;
   tabs: TabMeta[];

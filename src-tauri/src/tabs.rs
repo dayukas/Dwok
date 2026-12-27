@@ -1,4 +1,7 @@
-use tauri::webview::{DownloadEvent, PageLoadEvent, WebviewBuilder};
+use std::fs;
+use std::path::PathBuf;
+
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, PhysicalSize,
     WebviewUrl,
@@ -13,10 +16,23 @@ use crate::models::{
 use crate::state::{now_millis, AppState};
 use crate::storage::save_store;
 use crate::url_utils::{favicon_url_for, is_safe_web_url, resolve_omnibox_input};
+use crate::win_chrome::sync_maximize_overlay;
+use crate::win_webview2::{attach_tab_webview2_hooks, set_webview_memory_low};
 
 const MAX_HISTORY_ENTRIES: usize = 500;
 const SHELL_LABEL: &str = "shell";
 const MAIN_WINDOW_LABEL: &str = "main";
+
+/// Shared Chromium flags applied identically to every external tab WebView2.
+/// All tabs sharing a `data_directory` MUST receive the exact same arguments to
+/// avoid WebView2 `HRESULT(0x8007134f)` initialization failures.
+const TAB_BROWSER_ARGS: &str = "--disable-extensions --disable-component-update";
+
+fn tabs_profile_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?.join("tabs_profile");
+    let _ = fs::create_dir_all(&dir);
+    Some(dir)
+}
 
 pub fn emit_tabs_changed(app: &AppHandle) {
     let payload = {
@@ -51,6 +67,32 @@ fn emit_downloads_changed(app: &AppHandle) {
     );
 }
 
+/// Records a blocked tracker hit, persists counters cleanly, and notifies the shell UI.
+pub fn record_blocked_event(app: &AppHandle, tab_id: &str, domain: String) {
+    let (total_blocked, snapshot) = {
+        let state = app.state::<AppState>();
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        guard.store.total_blocked += 1;
+        if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.blocked_count += 1;
+        }
+        (guard.store.total_blocked, guard.store.clone())
+    };
+    let _ = save_store(app, &snapshot);
+    let _ = app.emit_to(
+        EventTarget::webview(SHELL_LABEL),
+        "diynosk://blocked",
+        BlockedEvent {
+            tab_id: tab_id.to_string(),
+            domain,
+            total_blocked,
+        },
+    );
+    emit_tabs_changed(app);
+}
+
 fn push_history_entry(app: &AppHandle, title: String, url: String) {
     if url == NEWTAB_URL || url.starts_with("about:") {
         return;
@@ -60,7 +102,6 @@ fn push_history_entry(app: &AppHandle, title: String, url: String) {
         let Ok(mut guard) = state.inner.lock() else {
             return;
         };
-        // Avoid duplicating identical consecutive visits
         if let Some(first) = guard.store.history.first_mut() {
             if first.url == url {
                 if !title.is_empty() && title != url {
@@ -87,8 +128,9 @@ fn push_history_entry(app: &AppHandle, title: String, url: String) {
     let _ = save_store(app, &snapshot);
 }
 
-/// Ensures the active external tab webview matches `content_bounds` and visibility state.
-/// All MutexGuards are dropped before calling any Webview2 geometry APIs.
+/// Ensures the active external tab webview matches `content_bounds`, visibility state,
+/// and WebView2 memory target level (`LOW` for background tabs, `NORMAL` for active).
+/// All MutexGuards are dropped before calling any WebView2 APIs.
 pub fn sync_webview_visibility(app: &AppHandle) {
     let (tabs, active_id, bounds, overlay_open) = {
         let state = app.state::<AppState>();
@@ -108,19 +150,25 @@ pub fn sync_webview_visibility(app: &AppHandle) {
             continue;
         }
         if let Some(webview) = app.get_webview(&tab.webview_label) {
-            let should_show = !overlay_open && active_id.as_deref() == Some(tab.id.as_str());
+            let is_active = active_id.as_deref() == Some(tab.id.as_str());
+            let should_show = !overlay_open && is_active;
             if should_show && bounds.width > 10.0 && bounds.height > 10.0 {
                 let _ = webview.set_position(LogicalPosition::new(bounds.x, bounds.y));
                 let _ = webview.set_size(LogicalSize::new(bounds.width, bounds.height));
                 let _ = webview.show();
+                set_webview_memory_low(&webview, false);
             } else {
                 let _ = webview.hide();
+                set_webview_memory_low(&webview, !is_active);
             }
         }
     }
 }
 
-pub fn handle_window_resized(app: &AppHandle, physical_size: PhysicalSize<u32>) -> Result<(), String> {
+pub fn handle_window_resized(
+    app: &AppHandle,
+    physical_size: PhysicalSize<u32>,
+) -> Result<(), String> {
     let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
         return Ok(());
     };
@@ -132,18 +180,21 @@ pub fn handle_window_resized(app: &AppHandle, physical_size: PhysicalSize<u32>) 
         let _ = shell.set_size(LogicalSize::new(logical.width, logical.height));
     }
 
-    // Clamp cached bounds cleanly until the shell reports exact measured layout
-    {
+    let max_btn_rect = {
         let state = app.state::<AppState>();
-        if let Ok(mut guard) = state.inner.lock() {
-            let max_w = (logical.width - guard.content_bounds.x).max(0.0);
-            let max_h = (logical.height - guard.content_bounds.y).max(0.0);
-            guard.content_bounds.width = max_w;
-            guard.content_bounds.height = max_h;
-        }
-    }
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let max_w = (logical.width - guard.content_bounds.x).max(0.0);
+        let max_h = (logical.height - guard.content_bounds.y).max(0.0);
+        guard.content_bounds.width = max_w;
+        guard.content_bounds.height = max_h;
+        guard.max_button_rect
+    };
 
     sync_webview_visibility(app);
+    sync_maximize_overlay(app, max_btn_rect);
     Ok(())
 }
 
@@ -160,13 +211,23 @@ fn spawn_child_webview(
 
     let nav_app = app.clone();
     let nav_tab_id = tab_id.to_string();
+    let popup_app = app.clone();
+    let popup_tab_id = tab_id.to_string();
     let load_app = app.clone();
     let load_tab_id = tab_id.to_string();
     let title_app = app.clone();
     let title_tab_id = tab_id.to_string();
     let dl_app = app.clone();
 
-    let builder = WebviewBuilder::new(webview_label.to_string(), WebviewUrl::External(parsed_url))
+    let mut builder =
+        WebviewBuilder::new(webview_label.to_string(), WebviewUrl::External(parsed_url))
+            .additional_browser_args(TAB_BROWSER_ARGS);
+
+    if let Some(profile_dir) = tabs_profile_dir(app) {
+        builder = builder.data_directory(profile_dir);
+    }
+
+    builder = builder
         .on_navigation(move |url| {
             // Strict protocol safety: only allow http and https inside content tabs
             if !is_safe_web_url(url) {
@@ -185,32 +246,49 @@ fn spawn_child_webview(
             };
 
             if let Some(domain) = blocked_domain_for_url(url, enabled, &custom_rules) {
-                let (total_blocked, snapshot) = {
-                    let state = nav_app.state::<AppState>();
-                    let Ok(mut guard) = state.inner.lock() else {
-                        return false;
-                    };
-                    guard.store.total_blocked += 1;
-                    if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == nav_tab_id) {
-                        tab.blocked_count += 1;
-                    }
-                    (guard.store.total_blocked, guard.store.clone())
-                };
-                let _ = save_store(&nav_app, &snapshot);
-                let _ = nav_app.emit_to(
-                    EventTarget::webview(SHELL_LABEL),
-                    "diynosk://blocked",
-                    BlockedEvent {
-                        tab_id: nav_tab_id.clone(),
-                        domain,
-                        total_blocked,
-                    },
-                );
-                emit_tabs_changed(&nav_app);
+                let stats_app = nav_app.clone();
+                let stats_tab = nav_tab_id.clone();
+                std::thread::spawn(move || {
+                    record_blocked_event(&stats_app, &stats_tab, domain);
+                });
                 return false;
             }
 
             true
+        })
+        .on_new_window(move |url, _features| {
+            // Route `target="_blank"` / `window.open()` safely into a new Diynosk tab.
+            if !is_safe_web_url(&url) {
+                return NewWindowResponse::Deny;
+            }
+
+            let (enabled, custom_rules) = {
+                let state = popup_app.state::<AppState>();
+                let Ok(guard) = state.inner.lock() else {
+                    return NewWindowResponse::Deny;
+                };
+                (
+                    guard.store.settings.adblock_enabled,
+                    guard.store.settings.custom_blocked_domains.clone(),
+                )
+            };
+
+            if let Some(domain) = blocked_domain_for_url(&url, enabled, &custom_rules) {
+                let stats_app = popup_app.clone();
+                let stats_tab = popup_tab_id.clone();
+                std::thread::spawn(move || {
+                    record_blocked_event(&stats_app, &stats_tab, domain);
+                });
+                return NewWindowResponse::Deny;
+            }
+
+            // Spawn on a worker thread to avoid blocking the WebView2 COM STA callback.
+            let next_app = popup_app.clone();
+            let target_url = url.to_string();
+            std::thread::spawn(move || {
+                let _ = create_tab_impl(&next_app, Some(target_url));
+            });
+            NewWindowResponse::Deny
         })
         .on_document_title_changed(move |_webview, title| {
             let clean = title.trim().to_string();
@@ -316,13 +394,16 @@ fn spawn_child_webview(
             true
         });
 
-    window
+    let child_webview = window
         .add_child(
             builder,
             LogicalPosition::new(bounds.x, bounds.y),
             LogicalSize::new(bounds.width.max(320.0), bounds.height.max(200.0)),
         )
         .map_err(|e| format!("Failed to create tab webview: {e}"))?;
+
+    // Bind Windows WebView2 shortcut forwarding + sub-resource adblock interception.
+    attach_tab_webview2_hooks(app, &child_webview, tab_id);
 
     Ok(())
 }

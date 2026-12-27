@@ -2,9 +2,11 @@ import {
   BootstrapPayload,
   BrowserSettings,
   BrowserStore,
+  ButtonRect,
   ContentBounds,
   DownloadItem,
   NEWTAB_URL,
+  ShortcutAction,
   TabMeta,
   UpdateCheckState,
 } from '../types/browser';
@@ -49,6 +51,8 @@ export const desktopBridge = {
   goHome: (tabId: string) => tauriInvoke<void>('tab_go_home', { tabId }),
   syncContentBounds: (bounds: ContentBounds) =>
     tauriInvoke<void>('sync_content_bounds', { bounds }),
+  syncMaximizeButtonRect: (rect: ButtonRect | null) =>
+    tauriInvoke<void>('sync_maximize_button_rect', { rect }),
   setOverlayOpen: (open: boolean) => tauriInvoke<void>('set_overlay_open', { open }),
   addBookmark: (title: string, url: string) =>
     tauriInvoke<BrowserStore>('add_bookmark', { title, url }),
@@ -74,6 +78,10 @@ export const desktopBridge = {
       'diynosk://blocked',
       handler
     ),
+  subscribeShortcut: (handler: (data: { action: ShortcutAction }) => void) =>
+    tauriListen<{ action: ShortcutAction }>('diynosk://shortcut', handler),
+  subscribeMaxButtonHover: (handler: (hovered: boolean) => void) =>
+    tauriListen<boolean>('diynosk://max-btn-hover', handler),
 };
 
 export async function checkForAppUpdates(): Promise<UpdateCheckState> {
