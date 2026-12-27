@@ -193,6 +193,8 @@ export function matchesDomain(host: string, rule: string): boolean {
   return cleanHost.endsWith(`.${cleanRule}`);
 }
 
+export const matchesDomainRule = matchesDomain;
+
 export function isHostPaused(hostOrUrl: string, pausedHosts: string[]): boolean {
   if (!pausedHosts.length) return false;
   const host = normalizeHost(hostOrUrl);
