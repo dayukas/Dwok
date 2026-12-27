@@ -2,7 +2,6 @@ import { MouseEvent, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Minus,
-  PanelLeft,
   Pin,
   Plus,
   Square,
@@ -12,7 +11,7 @@ import {
 } from 'lucide-react';
 import { ButtonRect, TabGroup, TabLayoutMode, TabMeta } from '../../types/browser';
 import { sortTabsPinnedFirst, TAB_GROUP_COLORS } from '../../utils/browserState';
-import { DiynoskLogo } from './DiynoskLogo';
+import { DwokLogo } from './DiynoskLogo';
 import { TabIcon } from './TabIcon';
 
 interface WindowChromeProps {
@@ -113,21 +112,10 @@ export function WindowChrome({
   return (
     <header
       data-tauri-drag-region
-      className="flex h-10 shrink-0 select-none items-end justify-between gap-1 bg-[var(--diynosk-frame)] pl-2 pr-0"
+      className="diynosk-chrome-header flex shrink-0 select-none items-end justify-between gap-1 bg-[var(--diynosk-frame)] pl-2 pr-0"
     >
-      {/* Left: Brand & Tab Search / Sidebar toggle */}
+      {/* Left: Brand & Tab Search */}
       <div className="flex h-full shrink-0 items-center gap-1" data-tauri-drag-region>
-        {tabLayout === 'sidebar' && (
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-            title="Toggle sidebar (Ctrl+B)"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] focus-visible:outline-2 focus-visible:outline-[var(--diynosk-accent)]"
-          >
-            <PanelLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
 
         {tabLayout === 'topbar' && (
           <button
@@ -141,14 +129,14 @@ export function WindowChrome({
           </button>
         )}
 
-        <div className="flex items-center gap-1.5 px-1" data-tauri-drag-region>
-          <DiynoskLogo size={16} accentColor={accentColor} />
+        <div className="flex items-center gap-2 px-1" data-tauri-drag-region>
+          <DwokLogo size={19} accentColor={accentColor} className="shrink-0" />
           {tabLayout === 'sidebar' && (
             <span
               data-tauri-drag-region
               className="font-display text-sm font-semibold tracking-tight text-[var(--diynosk-text)] whitespace-nowrap shrink-0"
             >
-              Diynosk
+              Dwok
             </span>
           )}
         </div>
@@ -226,7 +214,9 @@ export function WindowChrome({
                       setDragOverTabId(null);
                     }}
                     onContextMenu={(e) => handleContextMenu(e, tab.id)}
-                    className={`group relative flex h-[34px] items-center gap-1.5 text-xs transition-colors ${
+                    data-active={isActive ? 'true' : 'false'}
+                    data-pinned={tab.isPinned ? 'true' : 'false'}
+                    className={`diynosk-tab-item group relative flex h-[calc(var(--diynosk-tab-h)-4px)] items-center gap-1.5 text-xs transition-colors ${
                       tab.isPinned
                         ? 'w-10 shrink-0 justify-center px-1.5'
                         : 'w-[184px] max-w-[220px] min-w-[120px] shrink-0 px-2.5'
@@ -253,13 +243,13 @@ export function WindowChrome({
                       <>
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -left-[8px] bottom-0 h-[8px] w-[8px] overflow-hidden"
+                          className="diynosk-tab-shoulder pointer-events-none absolute -left-[8px] bottom-0 h-[8px] w-[8px] overflow-hidden"
                         >
                           <span className="block h-[16px] w-[16px] -translate-x-[8px] -translate-y-[8px] rounded-full shadow-[8px_8px_0_0_var(--diynosk-toolbar)]" />
                         </span>
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -right-[8px] bottom-0 h-[8px] w-[8px] overflow-hidden"
+                          className="diynosk-tab-shoulder pointer-events-none absolute -right-[8px] bottom-0 h-[8px] w-[8px] overflow-hidden"
                         >
                           <span className="block h-[16px] w-[16px] -translate-y-[8px] rounded-full shadow-[-8px_8px_0_0_var(--diynosk-toolbar)]" />
                         </span>

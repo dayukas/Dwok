@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef } from 'react';
 import { ArrowUpRight, BookOpen, Shield, X } from 'lucide-react';
 import {
+  AppearanceConfig,
   BrowserExtensionItem,
   BrowserTheme,
   ContentBounds,
@@ -17,6 +18,7 @@ import { getPreviewPageContent } from '../../utils/browserState';
 import { isExtensionEffectActive } from '../../utils/extensions';
 import { getDisplayHost } from '../../utils/url';
 import { NewTabPage } from './NewTabPage';
+import { SelectMenu } from './SelectMenu';
 
 interface WebContentViewProps {
   activeTab: TabMeta | null;
@@ -27,6 +29,7 @@ interface WebContentViewProps {
   searchEngine: SearchEngineId;
   theme: BrowserTheme;
   accentColor: string;
+  appearance?: AppearanceConfig;
   totalBlocked: number;
   adblockEnabled: boolean;
   fingerprintProtection: FingerprintMode;
@@ -95,6 +98,7 @@ export function WebContentView({
   searchEngine,
   theme,
   accentColor,
+  appearance,
   totalBlocked,
   adblockEnabled,
   fingerprintProtection,
@@ -150,6 +154,7 @@ export function WebContentView({
           searchEngine={searchEngine}
           theme={theme}
           accentColor={accentColor}
+          appearance={appearance}
           totalBlocked={totalBlocked}
           adblockEnabled={adblockEnabled}
           fingerprintProtection={fingerprintProtection}
@@ -239,19 +244,21 @@ export function WebContentView({
                 >
                   A+
                 </button>
-                <select
-                  aria-label="Reader color theme"
+                <SelectMenu
+                  compact
+                  ariaLabel="Reader color theme"
                   value={readerPrefs.theme}
-                  onChange={(e) =>
-                    onUpdateReaderPrefs({ theme: e.target.value as ReaderTheme })
+                  options={[
+                    { value: 'auto', label: 'Auto' },
+                    { value: 'dark', label: 'Dark' },
+                    { value: 'sepia', label: 'Sepia' },
+                    { value: 'light', label: 'Light' },
+                  ]}
+                  onChange={(next) =>
+                    onUpdateReaderPrefs({ theme: next as ReaderTheme })
                   }
-                  className="rounded border border-current/20 bg-transparent px-2 py-0.5 text-xs focus:outline-none"
-                >
-                  <option value="auto" className="bg-[#202124] text-white">Auto</option>
-                  <option value="dark" className="bg-[#202124] text-white">Dark</option>
-                  <option value="sepia" className="bg-[#F4ECD8] text-[#3B3022]">Sepia</option>
-                  <option value="light" className="bg-white text-[#1A1C20]">Light</option>
-                </select>
+                  menuWidthClass="min-w-[120px]"
+                />
                 {onExportPage && (
                   <>
                     <button

@@ -14,7 +14,7 @@ export interface ThemeSwatchMeta {
 export const THEME_SWATCHES: ThemeSwatchMeta[] = [
   {
     id: 'diynosk-crimson',
-    label: 'Diynosk Crimson',
+    label: 'Dwok Crimson',
     description: 'Obsidian & crimson',
     frame: '#050507',
     toolbar: '#13131A',

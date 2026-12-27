@@ -45,15 +45,15 @@
 | `src/components/browser/DiynoskLogo.tsx` | Crisp inline SVG brand mark featuring the signature diagonal velvet crimson gradient rounded-square tile with white shield glyph. |
 | `src/components/browser/DownloadsPopover.tsx` | Anchored toolbar Download popover opened from the circular progress-ring icon: active count/speed header, per-item progress bars, ETA, Pause/Resume/Cancel/Retry buttons, and quick jump to `Show full download history` (`Ctrl+J`). |
 | `src/components/browser/DownloadsView.tsx` | Dedicated full-page Brave-style Downloads page (`Ctrl+J`, sidebar, 3-dot menu, popover, Settings): `DiynoskLogo` + `Downloads` header, centered pill search with clear button, `Clear all`, centered `max-w-[740px]` column, understated filter tabs, expandable `+ Add URL`, contextual active-transfer strip, date-grouped row cards (`Today`, `Yesterday`, `Month D, YYYY`), underlined completed links, strikethrough canceled/failed items, thin inline progress bars, and minimalist icon-only actions. |
-| `src/components/browser/ExtensionsPopover.tsx` | Anchored toolbar popover opened from the `Puzzle` icon: lists pinned/active extensions (`Built-in`, `Web Store`, `Unpacked`), enable/disable switches, pin/unpin controls, Chrome Web Store install shortcut, and Manage extensions link. |
+| `src/components/browser/ExtensionsPopover.tsx` | Brave-style Extensions popover: clean header + close button, exported `<ExtensionGlyph />` Lucide/monogram icon component, grouped `Active` / `Turned off` rows, Pin/Unpin + `⋮` overflow menu (Enable/Disable, Pin/Unpin, Manage, Remove for non-builtin), and `Manage extensions` footer row. |
 | `src/components/browser/ShieldsPanel.tsx` | Authentic Brave-style Shields panel: UP/DOWN site toggle, hero `tabular-nums` blocked count, expandable live blocked-tracker list with one-click Allow (`@@domain`) toggle, Advanced controls accordion (`Disabled`/`Standard`/`Aggressive`, HTTPS upgrade, 3rd-party cookies, scripts, fingerprinting, tracking param stripping), custom domain rules editor, and live URL rule tester. |
 | `src/components/browser/BookmarkEditorPopover.tsx` | Chrome/Brave anchored bookmark editor opened via `Ctrl+D`, omnibox Star, Bookmarks Bar `+`, or right-click Edit (Name, URL, Folder datalist, Remove, Done) + `BookmarkBarMenuState`. |
 | `src/components/browser/SettingsView.tsx` | Dedicated full-viewport Settings page with left navigation + live search filter across 8 sections: Appearance (visual mini browser theme preview swatches + Diynosk Crimson & Wine Rose accents), Shields & Ad Blocker, **Extensions** (developer mode, Brave-style Chrome Web Store URL/ID installer, Popular Chrome Extensions gallery, `.crx`/`.zip`/`manifest.json` validator, search, cards with permissions/store links & pin/toggle/remove), Bookmarks & Shortcuts, Search & Startup (`!bangs`), Privacy & Site Rules, Profiles & Proxy, and About & Storage. |
 | `src/components/browser/BrowserShell.tsx` | Orchestrates tabs, groups, drag-reorder, context menu, bookmark bar context menu & reorder, bookmark editor popover, dedicated `SettingsView` (`Ctrl+,`), persistent Download Manager with live speed/ETA ticks & Pause/Resume/Cancel/Retry controls, Chrome Web Store `.crx` installer, export recording with real byte sizes, per-site rules & Shields pause, query stripping, `!bang` navigation, SSRF private-network guard, page/history/log exports, copy clean URL (`Ctrl+Shift+C`), print (`Ctrl+P`), command palette execution, origin data reset, storage usage readout, inline reset defaults, reading list, custom profiles, session restore, sleeping tabs, Clear Data modal, and shortcuts. |
 | `src/components/browser/WindowChrome.tsx` | Chrome/Brave top tab strip with seamless inverted bottom curve shoulders, mouse-wheel horizontal scroll, drag-to-reorder, color-coded tab groups, middle-click close, right-click menu, sleeping tab dimming, Win11 Snap controls. |
 | `src/components/browser/TabSidebar.tsx` | Vertical sidebar layout with Pin icon (no `"Pinned · "` text prefix), drag-to-reorder, tab group dots, context menu, Reading List quick icon, and Settings routed to `SettingsView`. |
-| `src/components/browser/OmniboxBar.tsx` | Pill omnibox with live autocomplete dropdown, optional Home button (`showHomeButton`), per-tab Shields count badge, Reading List save icon, Reader Mode, anchored Star editor trigger, Download toolbar button with circular SVG progress ring, Extension Puzzle/pinned icons, and upgraded Bookmarks Bar. |
-| `src/components/browser/OmniboxPopovers.tsx` | Anchor-positioned popovers mounting `ShieldsPanel`, `DownloadsPopover`, `ExtensionsPopover`, `BookmarkEditorPopover`, Site Info (permissions + active `SiteRule` toggle + reset origin data), Zoom, Identity Profiles (links to Settings → Profiles), and 3-dot Menu (Settings `Ctrl+,`, Copy clean link, Print, Export MD/TXT/Links). |
+| `src/components/browser/OmniboxBar.tsx` | Pill omnibox with live autocomplete, optional Home button, zoom%, Reader Mode, Bookmark Star; decluttered right toolbar (`[Pinned extensions]` `[Puzzle]` \| `[Sidebar toggle]` `[Split]` `[Downloads]` `[Vault]` `[Shield]` `[Profile icon]` `[Menu]`) with quiet monochrome Shields when 0 blocked/NTP; clean muted Bookmarks Bar. |
+| `src/components/browser/OmniboxPopovers.tsx` | Anchor-positioned popovers: `ShieldsPanel`, `DownloadsPopover`, `ExtensionsPopover` (with `onRemoveExtension`), `BookmarkEditorPopover`, Site Info, Zoom, cleaned `Profiles` popover (no fake OS tags or card clutter), and flattened hairline 3-dot Menu. |
 | `src/components/browser/TabContextMenu.tsx` | Right-click menu: Duplicate, Pin/Unpin, Mute/Unmute, Sleep/Wake, Tab Groups, Close, Close Others, Close Tabs to Right, Reopen Closed Tab. |
 | `src/components/browser/ClearDataModal.tsx` | Chrome/Brave `Ctrl+Shift+Delete` dialog with time range selector (`Last hour`, `Last 24 hours`, `Last 7 days`, `All time`). |
 | `src/components/browser/NewTabPage.tsx` | Minimal Brave/Chrome NTP with `DiynoskLogo` SVG, unboxed stats line, integrated search engine divider, editable Speed Dial shortcuts (add/edit title, URL, accent color/remove), theme/accent bar. |
@@ -63,7 +63,7 @@
 | `src/components/browser/BrowserDrawer.tsx` | Bookmarks (edit, HTML/JSON import/export), Reading List, History (JSON/CSV export), full **Download Manager** (`Ctrl+J`: summary metrics, `+ Download URL`, search, status tabs, Pause/Resume/Cancel/Retry/Copy/Remove, Pause All/Resume All/Clear finished), upgraded Privacy Inspector (`F12`: live 6-stage URL trace, filter counts, top blocked trackers bars, JSON log export), Shortcuts (incl. `Ctrl+,`). |
 
 ### CI/CD
-- `.github/workflows/release.yml`: Updated to use Node.js 22 + `npm`/`npx` consistently (no unconditional `bun`/`bunx` calls after `bun.lock` removal), BOM-free version stamping, `cargo test`, `tauri-apps/tauri-action@v1`, `upload-artifact@v4`.
+- `.github/workflows/release.yml`: Updated to use Node.js 22 + `npm`/`npx` consistently (no unconditional `bun`/`bunx` calls after `bun.lock` removal), BOM-free version stamping, `cargo test`, `tauri-apps/tauri-action@v0.6`, `upload-artifact@v4`.
 
 ## 3. Current Status & Next Steps
 
@@ -79,7 +79,7 @@
   - Turn 7 additions: Built dedicated full-page Brave-style **`DownloadsView.tsx`** (`max-w-[740px]`, centered pill `Search download history` with clear button, `Clear all`, date-grouped cards via `formatDownloadDateHeading` / `groupDownloadsByDate`, underlined completed links, strikethrough canceled/failed items, thin inline progress bars, minimalist icon-only actions, contextual active-transfer strip, expandable `+ Add URL`), wired `downloadsOpen` across `BrowserShell.tsx` (`Ctrl+J`, sidebar, 3-dot menu, popover, Settings, `Escape`, WebView2 `setOverlayOpen`), updated `DownloadsPopover.tsx` footer label to `Show full download history`, and removed duplicate `Memory saver` row from `SettingsView.tsx` Appearance section.
   - Turn 8 additions: Removed all fake/pre-seeded data and test widgets across the browser — `createDefaultStore()` now starts with empty `bookmarks`, `readingList`, `history`, `pinnedSites`, and `totalBlocked: 0` (plus one-time `stripLegacySeedData` migration via `diynosk_clean_seed_v1` preserving user-created items); removed fake `trackersBlocked` lists from `getPreviewPageContent()` and preview navigation; removed `Test URL` / `Live URL rule tester` widgets from `ShieldsPanel.tsx` and `SettingsView.tsx`; rebuilt `NewTabPage.tsx` without the bottom theme bar, fake `16 blocked` counter, or fake colored shortcut circles, adding a minute-aligned real local clock, real site favicons with monogram fallback, real `computeMostVisitedSites()` history shortcuts with one-click pin, and `/` search shortcut; added full `ArrowUp`/`ArrowDown`/`Enter` keyboard navigation to `TabSearchModal.tsx`.
   - Turn 9 additions: Made **Brave Search** the default search engine across web and Rust (`SEARCH_ENGINES`, `createDefaultStore()`, `NewTabPage`, `src-tauri/src/models.rs`, `src-tauri/src/url_utils.rs`); simplified `DownloadsView.tsx` (removed filter tab strip, top-right `+ Add URL` button, and empty-state `Browse extensions` button, keeping clean empty-state `Download a URL` with inline URL form); polished `SettingsView.tsx` (unified `Search & Startup` sidebar label, clear `X` button + `Clear search` empty state, `max-w-4xl` layout, balanced 5-column non-truncating theme swatch row, fixed stale `Appearance` and `Reset browser to defaults` copy, `<kbd>Ctrl+J</kbd>` keycap on `Open Downloads`, and `Keyboard shortcuts` action row in `About & Reset`); wired previously unused `fontSizePreset` (`html[data-font-size]`) and `defaultZoomPercent` (new preview tabs) plus added `showDownloadsButton` (live `OmniboxBar` toggle) and `globalPrivacyControl` (`GPC`) settings.
-  - Automated tests: `npx tsx --test src/utils/*.test.ts` (**44/44 passed**).
+  - JS/TS unit test files (`src/utils/*.test.ts`) removed in Turn 13 per user request; Rust `#[cfg(test)]` tests remain inside `src-tauri/`.
 
 
 ### Pending (Requires Windows CI / GitHub Repo)
@@ -153,3 +153,102 @@
 - **Verification:**
   - JS/TS: `compile_applet` succeeded, `tsc --noEmit` (0 errors), `npx tsx --test src/utils/*.test.ts` **50/50 passing**, security grep returned zero matches for legacy vault storage helpers, `exportPasswordsToCsv`, `VaultCredential`, or `client_secret`.
   - **Windows CI Pending:** `rustc`/`cargo` are unavailable in this Linux container. Run `cargo test --lib` inside `src-tauri/` on `windows-latest` to execute the 3 Rust vault unit tests (`encrypt_decrypt_round_trip_and_aad_binding`, `csv_import_validates_schemes_dedups_and_encrypts`, `atomic_write_replaces_vault_cleanly`) and verify `windows-native` keyring compilation.
+
+## 10. Turn 13 UI Declutter, Test Cleanup & CI Fixes
+- **Removed JS/TS Test Files:** Deleted all 5 `src/utils/*.test.ts` files (`benchmarks`, `waitlist`, `browserState`, `features`, `passwordVault`) while keeping runtime code and Rust `#[cfg(test)]` modules intact.
+- **CI & Tauri v2 Config Fixes:**
+  - `.github/workflows/release.yml`: fixed invalid `tauri-apps/tauri-action@v1` → `tauri-apps/tauri-action@v0.6`.
+  - `src-tauri/tauri.conf.json`: removed legacy Tauri v1 `"active": true` under `plugins.updater`.
+- **Brave-Style Extensions Popover (`src/components/browser/ExtensionsPopover.tsx`):**
+  - Replaced colored letter tiles, `vX.Y.Z` tags, `Built-in` subtitles, and red toggle switches with a clean header (`Extensions` + `×`), grouped `Active` / `Turned off` rows, exported `<ExtensionGlyph />` Lucide/monogram icons, Pin/Unpin buttons, `⋮` overflow menu (Enable/Disable, Pin/Unpin, Manage, Remove for non-builtin), and a `Manage extensions` footer row.
+  - Prevented overflow menu clipping on short extension lists (`≤6` items) and fixed `openUp` boolean positioning.
+- **Toolbar & Chrome Declutter (`OmniboxBar.tsx`, `BrowserShell.tsx`, `OmniboxPopovers.tsx`, `NewTabPage.tsx`, `WindowChrome.tsx`):**
+  - Ordered right toolbar to `[Pinned extensions]` `[Puzzle]` \| `[Sidebar toggle]` `[Split]` `[Downloads]` `[Vault]` `[Shield]` `[Profile icon]` `[Menu]`; removed duplicate Find button, `"Personal"` text label, and redundant Reading List pill icon.
+  - Wired `PanelLeft` sidebar toggle in `BrowserShell.tsx` (`sidebarActive`, switches `tabLayout` to `'sidebar'` or toggles open state) and quiet monochrome Shields when 0 blocked or on internal pages.
+  - Cleaned Bookmarks Bar icons (muted `Globe` / `Folder` and tighter empty hint).
+  - Cleaned **Profiles** popover (removed fake `Windows`/`Linux` OS tags, red icon, and card boxes) and flattened **3-dot Menu** (removed nested bordered boxes in favor of hairline dividers).
+  - Switched `NewTabPage.tsx` clock to `font-display tabular-nums` and tightened `WindowChrome.tsx` tab strip height to `h-[38px]`.
+
+## 11. Turn 14 Minimal Brave-Style Toolbar & Menu Polish
+- **Right Toolbar Declutter (`OmniboxBar.tsx`, `BrowserShell.tsx`, `WindowChrome.tsx`, `types/browser.ts`, `browserState.ts`):**
+  - Default right toolbar is now `[Pinned extensions]` `[Puzzle]` \| `[Sidebar]` `[Shield]` `[Menu]` — matching Brave's clean minimal layout with zero side-by-side duplicate rectangle icons (`PanelLeft` + `Columns2`) and no permanent `KeyRound` or `User` clutter.
+  - Made **Split View**, **Downloads**, **Passwords**, and **Profile** contextual/optional (`showSplitButton`, `showDownloadsButton`, `showPasswordsButton`, `showProfileButton`, all defaulting to `false`):
+    - **Split View** auto-appears while split view is open (or toggled in Settings → Appearance).
+    - **Downloads** auto-appears with its progress ring during active downloads (or toggled in Settings → Appearance).
+    - **Passwords** auto-appears when a site has saved matching logins (or toggled in Settings → Appearance).
+    - **Profile** lives cleanly inside the 3-dot menu (or toggled in Settings → Appearance).
+  - Removed the duplicate `PanelLeft` button from `WindowChrome.tsx` (in `sidebar` mode) and made the toolbar `Sidebar` toggle cleanly flip between vertical sidebar and top tabs in one click with a softer active tint.
+  - Unified navigation and right-toolbar icons to crisp `15px–16px` sizing and `strokeWidth={1.65}` (`1.75` for `MoreVertical`).
+- **Settings & 3-Dot Menu (`SettingsView.tsx`, `OmniboxPopovers.tsx`):**
+  - Added toggles for `Show split view button`, `Show passwords button`, and `Show profile button` under Settings → Appearance (next to Home and Downloads).
+  - Fixed the stray `rounded-t-xl` class inside the 3-dot menu, unified every menu row to `rounded-lg px-2.5 py-2`, and removed bordered boxes around the `MD`/`TXT`/`Links` export actions.
+
+## 12. Turn 15 Advanced Appearance & Theme Studio
+- **Theme Engine (`src/utils/themes.ts`, `src/types/browser.ts`, `src/index.css`):**
+  - Added `ThemePalette`, `CustomThemePreset`, `NtpAppearanceConfig`, and `AppearanceConfig` on `BrowserSettings` (`appearance`, `customThemes`).
+  - Built 16 curated presets: **Famous Sites & Apps** (`GitHub Dark`, `Discord`, `Spotify`, `Linear`, `Notion Light`, `Vercel`, `X / Twitter`, `YouTube Dark`, `Arc Midnight`, `Reddit Dark`) and **Classic Palettes** (`Dracula`, `Catppuccin Mocha`, `Nord`, `Tokyo Night`, `Gruvbox Dark`, `Rosé Pine`).
+  - Added live CSS custom property application (`applyAppearanceToDocument`), WCAG contrast ratio calculator (`AAA`/`AA`/`Low`), smart hover wash derivation, safe image URL sanitizer (`https://`, `http://`, `data:image/`), JSON theme export/import (`buildExportThemeJson`, `parseImportedThemeJson`), and safe live `<style id="diynosk-custom-css">` injection.
+  - Added CSS rules for `data-font-ui`, `data-density` (`compact`/`comfortable`/`spacious`), `data-radius` (`sharp`/`compact`/`default`/`rounded`/`pill`), `data-tab-shape` (`rounded`/`classic`/`flat`), and `data-omnibox-style` (`pill`/`rounded`/`flat`/`underline`).
+- **Studio UI (`src/components/browser/AppearanceStudio.tsx`, `SettingsView.tsx`):**
+  - Mounted **Advanced Appearance** inside Settings → Appearance with a live miniature browser preview and 4 clean tabs:
+    - **Presets:** Save/delete custom themes, Import/Export JSON, Famous Sites & Classic Palettes with mini chrome previews.
+    - **Colors:** Live editor for all 10 surface/ink/accent tokens (`frame`, `toolbar`, `bg`, `surface`, `surfaceElevated`, `omnibox`, `border`, `text`, `muted`, `accent`), per-token reset, Dark/Light scheme toggle, and live WCAG contrast ratios.
+    - **Layout & Type:** Interface font (`DM Sans`, `System UI`, `Bricolage`, `Serif`, `JetBrains Mono`), UI scale slider (`85–125%`), Toolbar density, Corner radius, Tab shape, and Address bar style.
+    - **New Tab & CSS:** Background mode (`Ambient glow`, `Solid theme`, `Gradient` w/ angle slider, `Custom color`, `Wallpaper` URL or local upload w/ `Dim` & `Blur`), visibility toggles (`clock`, `24h`, `date`, `brand mark`, `shortcuts`, `top bar`), and live Custom CSS editor.
+- **Live Wiring (`BrowserShell.tsx`, `WindowChrome.tsx`, `OmniboxBar.tsx`, `WebContentView.tsx`, `NewTabPage.tsx`):**
+  - Wired `applyAppearanceToDocument` into `BrowserShell.tsx`, added density/tab/omnibox CSS hooks, and updated `NewTabPage.tsx` to render custom backgrounds, scoped wallpapers, 24-hour clock format, and element visibility toggles live.
+
+## 13. Turn 16 Advanced Appearance UI Polish & Power Controls
+- **Expanded Theme Presets & Search (`src/utils/themes.ts`, `src/components/browser/AppearanceStudio.tsx`):**
+  - Grew `FAMOUS_SITE_THEMES` from 16 → **22 presets** (added `Twitch`, `Figma`, `VS Code`, `Solarized Dark`, `Everforest`, `Monokai Pro`).
+  - Added live preset search, `All` / `Sites & Apps` / `Palettes` / `Saved` segmented filter, and hover **Duplicate** / **Delete** controls on preset cards.
+- **Studio UI & Visual Polish (`src/components/browser/AppearanceStudio.tsx`, `src/index.css`):**
+  - Replaced boxed native checkboxes and outlined button rows with reusable `<Segmented />` pill tracks (eliminating orphan wrapping like `Soft` under `Corner radius`) and `<MiniToggle />` pill switches.
+  - Styled dark-mode-native range sliders (`input[type="range"].diynosk-slider`) to eliminate the bright default white browser track.
+  - Shortened `APPEARANCE_FONTS` specimen labels (`DM Sans`, `System`, `Display`, `Serif`, `Mono`) so cards never truncate.
+  - Added subtle inner rings (`ring-1 ring-inset ring-white/10`) on near-black color swatches and expanded the live mini browser preview to include a miniature New Tab strip (clock, greeting, glow/gradient, glass blur, border weight, and tab shape).
+- **Color Power Tools (`src/utils/themes.ts`, `AppearanceStudio.tsx`):**
+  - Added `hexToHsl`, `hslToHex`, `generateHarmoniousPalette`, `generateRandomPalette`, `fixPaletteContrast` (auto-nudges text/accent luminance until WCAG AA ≥ 4.5:1), and `paletteToCssString` (`Copy CSS` button).
+- **New Layout, Surface & New Tab Controls (`src/types/browser.ts`, `src/index.css`, `WindowChrome.tsx`, `TabSidebar.tsx`, `NewTabPage.tsx`):**
+  - Added `tabWidth` (`compact`/`standard`/`wide`/`fill`, skipping pinned tabs via `data-pinned`), `sidebarWidth` (`190–300px` via `--diynosk-sidebar-w`), `borderWeight` (`none`/`subtle`/`standard`/`crisp`), `letterSpacing` (`tight`/`normal`/`relaxed`), `glassMode` (`backdrop-filter: blur` frosted surfaces), and dynamic `::selection` accent highlight.
+  - Added New Tab controls: `clockFont` (`display`/`sans`/`mono`/`serif`), `clockSize` (`small`/`medium`/`large`), `searchBarWidth` (`compact`/`standard`/`wide`), `greeting` text input, 6 gradient presets (`Velvet`, `Midnight`, `Arctic`, `Ember`, `Forest`, `Steel`), and 6 one-click Custom CSS snippets with active line count, `Copy`, and `Clear`.
+- **Verification:** `compile_applet` and `lint_applet` (`tsc --noEmit`) passed with zero errors.
+
+## 14. Turn 17 Custom Diynosk Brand Logo & Dropdown UI Polish
+- **Custom Diynosk Vector Logo (`src/components/browser/DiynoskLogo.tsx`, `public/favicon.svg`, `index.html`):**
+  - Replaced the generic shield-with-dot placeholder with a custom geometric **faceted `D` prism mark** with an inner speed-notch diamond accent, deep velvet crimson diagonal gradient (`#E11D48` → `#9F1239` → `#3B0718`), subtle specular sheen, crisp inner hairline rim, and full dynamic accent-color support across custom themes.
+  - Added matching `/public/favicon.svg` and wired `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />` in `index.html` (also removed the stale hardcoded `selection:bg-[#D9531E]` class so dynamic theme `::selection` applies everywhere).
+- **Theme-Matched Dropdowns (`src/components/browser/SelectMenu.tsx`, `NewTabPage.tsx`, `ClearDataModal.tsx`, `WebContentView.tsx`):**
+  - Upgraded `SelectMenu` with optional `icon`, `variant="ghost"`, `align="left" | "right"`, `Home`/`End` keyboard navigation, and frosted `backdrop-blur-xl` elevated popover styling with accent checkmarks.
+  - Replaced the jarring OS-native `<select>` inside the New Tab search bar with a borderless ghost `SelectMenu`, custom crisp inline icons (`SearchEngineGlyph`) and one-line descriptions for `Brave Search`, `DuckDuckGo`, `Google`, and `Kagi`.
+  - Replaced remaining native `<select>` dropdowns in `ClearDataModal.tsx` (Time range) and `WebContentView.tsx` (Reader Mode theme) with `SelectMenu`.
+
+## 15. Turn 18 Dwok Brand Rebrand & Origami "W" Prism Logo
+- **Custom Dwok Logo (`src/components/browser/DiynoskLogo.tsx`, `public/favicon.svg`):**
+  - Replaced the previous `D` prism mark with a custom **origami folded `W` prism blade** and centered luminous diamond core inside the obsidian-crimson squircle tile (`#E11D48` → `#9F1239` → `#2D0614`), adapting dynamically to any custom theme accent color.
+  - Exported `DwokLogo` (with backwards-compatible `DiynoskLogo` alias) and updated `/public/favicon.svg` to match identically.
+- **Visible Browser Product Naming (`Dwok`):**
+  - Updated visible browser UI branding from `Diynosk` to **`Dwok`** across `index.html` (`<title>` / OG metadata), `NewTabPage.tsx`, `WindowChrome.tsx`, `SettingsView.tsx`, `DownloadsView.tsx`, `OmniboxBar.tsx`, `OmniboxPopovers.tsx`, `ShieldsPanel.tsx`, `AppearanceStudio.tsx` (`dwok-theme-*.json`), `PasswordVaultPopover.tsx`, `PasswordVaultSection.tsx`, `extensions.ts` / `browserState.ts` (`Dwok Crimson`), `themes.ts`, `bookmarksCodec.ts`, and `browserBridge.ts`.
+  - Kept internal CSS variables (`--diynosk-*`), `localStorage` keys (`diynosk_preview_store_v1`), `diynosk://` URLs, theme IDs (`'diynosk-crimson'`), and `metadata.json` intact to preserve saved user state and workspace compatibility.
+
+## 16. Turn 19 Diynosk-Family Dwok Logo Redesign
+- **Reference-Aligned Brand Mark (`src/components/browser/DiynoskLogo.tsx`, `public/favicon.svg`):**
+  - Redesigned **`DwokLogo`** to sit seamlessly alongside Diynosk's **Vesper** and **Animds** icons: a deep matte **obsidian squircle** (`#141219` → `#0A090D` → `#060508`) with a faint radial crimson-rust core aura, precision hairline bevel rim, bold **blush-rose → crimson → rust-vermilion `D`** (`#FDA4AF` → `#F43F5E` → `#E11D48` → `#EA5824`), and a tapered **white-to-rose orbital blade** cutting diagonally across the `D` using an exact SVG `<mask>` negative-space cutout.
+  - Adapts dynamically to custom theme accent colors while preserving the signature matte obsidian squircle tile.
+  - Synced identical SVG markup to `/public/favicon.svg` and refined logo sizing in `WindowChrome.tsx` (`19px`) and `NewTabPage.tsx` (`32px`).
+
+## 17. Turn 20 Celestial Rose-Obsidian Dwok Compass-Star Logo
+- **Final Logo Refinement (`src/components/browser/DiynoskLogo.tsx`, `public/favicon.svg`):**
+  - Replaced the `D` + swoosh mark with a **`64×64` precision-grid celestial compass-star emblem** matching the user's exact reference aesthetic: deep matte obsidian-plum squircle (`#110D10` → `#060406`), subtle rose hairline rim, silky blush-rose to crimson vertical gradient (`#FFE2E7` → `#FB7185` → `#E11D48`), subtle two-tone sculptural compass facets, obsidian diamond-eye aperture with luminous dot core, masked dashed outer meridian ring, split back/front tilted orbital ellipse, mathematically placed satellite node (`17.1, 45.2`), and upper-right companion sparkle.
+  - Adapts dynamically to custom theme accents while keeping the matte obsidian squircle.
+
+## 18. Turn 21 Original Dwok Compass-Lens Browser Logo
+- **Distinct Brand Identity (`src/components/browser/DiynoskLogo.tsx`, `public/favicon.svg`):**
+  - Clarified from user screenshot that the celestial star mark belongs to **Diynosk AI**. Replaced it with an **original browser emblem** for **Dwok** in the same Diynosk family finish: matte obsidian-plum squircle (`#120D10` → `#060406`), faint rose rim & cardinal tick bezel, sculpted blush-rose-to-crimson globe ring (`r=17.2`), exact SVG `<mask>` split around a **4-facet tilted navigation compass needle**, obsidian pivot ring, and luminous center core dot.
+  - Adapts dynamically to custom theme accent colors and stays crisp from 16px titlebar size to launcher scale.
+
+
+
+
+
+

@@ -38,7 +38,7 @@ export function exportBookmarksToNetscapeHtml(bookmarks: Bookmark[]): string {
     '     It will be read and overwritten.',
     '     DO NOT EDIT! -->',
     '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
-    '<TITLE>Diynosk Bookmarks</TITLE>',
+    '<TITLE>Dwok Bookmarks</TITLE>',
     '<H1>Bookmarks</H1>',
     '<DL><p>',
     '    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks Bar</H3>',

@@ -214,7 +214,7 @@ export async function installPendingUpdate(): Promise<UpdateCheckState> {
     }
     await update.downloadAndInstall();
     await relaunch();
-    return { status: 'installing', message: 'Restarting Diynosk to apply update…' };
+    return { status: 'installing', message: 'Restarting Dwok to apply update…' };
   } catch (err) {
     return {
       status: 'error',

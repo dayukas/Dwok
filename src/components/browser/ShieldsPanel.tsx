@@ -140,7 +140,7 @@ export function ShieldsPanel({
   return (
     <div
       role="dialog"
-      aria-label="Diynosk Shields"
+      aria-label="Dwok Shields"
       onClick={(e) => e.stopPropagation()}
       style={style}
       className="diynosk-scroll fixed max-h-[calc(100vh-92px)] w-[356px] overflow-y-auto rounded-2xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] shadow-2xl"

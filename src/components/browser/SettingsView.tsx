@@ -46,7 +46,8 @@ import {
   StartupBehavior,
   UpdateCheckState,
 } from '../../types/browser';
-import { DiynoskLogo } from './DiynoskLogo';
+import { AppearanceStudio } from './AppearanceStudio';
+import { DwokLogo } from './DiynoskLogo';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PasswordVaultSection } from './PasswordVaultSection';
 import { SelectMenu } from './SelectMenu';
@@ -242,7 +243,7 @@ const SETTING_SEARCH_INDEX: Array<{
   { id: 's-bm-bar', label: 'Show bookmarks bar', section: 'appearance', sectionLabel: 'Appearance', keywords: 'ctrl+shift+b toolbar favorites' },
   { id: 's-home', label: 'Show home button', section: 'appearance', sectionLabel: 'Appearance', keywords: 'toolbar home icon' },
   { id: 's-dl-btn', label: 'Show downloads button', section: 'appearance', sectionLabel: 'Appearance', keywords: 'toolbar download icon ring' },
-  { id: 's-shields', label: 'Diynosk Shields & tracker blocking', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'adblock ads aggressive standard' },
+  { id: 's-shields', label: 'Dwok Shields & tracker blocking', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'adblock ads aggressive standard' },
   { id: 's-https', label: 'Upgrade connections to HTTPS', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'tls ssl strict upgrade' },
   { id: 's-fp', label: 'Block fingerprinting', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'webgl canvas timezone dpr strict' },
   { id: 's-cookies', label: 'Block third-party cookies', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'tracking cookie' },
@@ -611,13 +612,13 @@ export function SettingsView({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Diynosk Settings"
+      aria-label="Dwok Settings"
       className="fixed inset-0 z-50 flex flex-col bg-[var(--diynosk-bg)] text-[var(--diynosk-text)]"
     >
       {/* Top Bar matching Chrome & Brave Settings */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-5">
         <div className="flex w-52 shrink-0 items-center gap-2.5 max-md:w-auto">
-          <DiynoskLogo className="h-6 w-6 shrink-0" />
+          <DwokLogo className="h-6 w-6 shrink-0" />
           <h1 className="text-base font-semibold tracking-tight">Settings</h1>
         </div>
 
@@ -837,6 +838,13 @@ export function SettingsView({
                                   swatch.id === 'diynosk-crimson' || swatch.id === 'light'
                                     ? swatch.accent
                                     : settings.accentColor,
+                                appearance: settings.appearance
+                                  ? {
+                                      ...settings.appearance,
+                                      activePresetId: null,
+                                      customPalette: null,
+                                    }
+                                  : undefined,
                               })
                             }
                             className={`group overflow-hidden rounded-xl border text-left transition-all ${
@@ -969,10 +977,10 @@ export function SettingsView({
 
                   <SettingRow
                     label="Show downloads button"
-                    description="Always show the downloads icon in the toolbar (always appears during active downloads)."
+                    description="Keep Downloads in the toolbar (appears automatically during active downloads)."
                   >
                     <ToggleSwitch
-                      checked={settings.showDownloadsButton !== false}
+                      checked={settings.showDownloadsButton === true}
                       label="Show downloads button"
                       accentColor={settings.accentColor}
                       onChange={(showDownloadsButton) =>
@@ -980,7 +988,52 @@ export function SettingsView({
                       }
                     />
                   </SettingRow>
+
+                  <SettingRow
+                    label="Show split view button"
+                    description="Pin Split View to the toolbar (appears automatically while split is open)."
+                  >
+                    <ToggleSwitch
+                      checked={settings.showSplitButton === true}
+                      label="Show split view button"
+                      accentColor={settings.accentColor}
+                      onChange={(showSplitButton) => onUpdateSettings({ showSplitButton })}
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    label="Show passwords button"
+                    description="Pin Passwords to the toolbar (appears automatically when a site has saved logins)."
+                  >
+                    <ToggleSwitch
+                      checked={settings.showPasswordsButton === true}
+                      label="Show passwords button"
+                      accentColor={settings.accentColor}
+                      onChange={(showPasswordsButton) =>
+                        onUpdateSettings({ showPasswordsButton })
+                      }
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    label="Show profile button"
+                    description="Display the Profile switcher icon on the toolbar (also available in the menu)."
+                  >
+                    <ToggleSwitch
+                      checked={settings.showProfileButton === true}
+                      label="Show profile button"
+                      accentColor={settings.accentColor}
+                      onChange={(showProfileButton) =>
+                        onUpdateSettings({ showProfileButton })
+                      }
+                    />
+                  </SettingRow>
                 </SettingsCard>
+
+                <AppearanceStudio
+                  settings={settings}
+                  onUpdateSettings={onUpdateSettings}
+                />
               </>
             )}
 
@@ -995,7 +1048,7 @@ export function SettingsView({
 
                 <SettingsCard title="Global Defaults">
                   <SettingRow
-                    label="Diynosk Shields"
+                    label="Dwok Shields"
                     description={
                       store.totalBlocked > 0
                         ? `${store.totalBlocked} ads & trackers blocked across your sessions.`
@@ -1004,7 +1057,7 @@ export function SettingsView({
                   >
                     <ToggleSwitch
                       checked={settings.adblockEnabled}
-                      label="Enable Diynosk Shields"
+                      label="Enable Dwok Shields"
                       accentColor={settings.accentColor}
                       onChange={(adblockEnabled) =>
                         onUpdateSettings({
@@ -2973,7 +3026,7 @@ export function SettingsView({
 
                   <SettingRow
                     label="Reduce animations"
-                    description="Minimizes motion and transitions across the Diynosk interface."
+                    description="Minimizes motion and transitions across the Dwok interface."
                   >
                     <ToggleSwitch
                       checked={Boolean(settings.reduceMotion)}
@@ -3031,7 +3084,7 @@ export function SettingsView({
                   </p>
                 </div>
 
-                <SettingsCard title="Diynosk Browser">
+                <SettingsCard title="Dwok Browser">
                   <SettingRow label="Current version">
                     <span className="font-mono-tabular text-xs font-semibold">v{version}</span>
                   </SettingRow>

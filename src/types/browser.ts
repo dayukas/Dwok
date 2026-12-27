@@ -221,6 +221,87 @@ export interface BrowserExtensionItem {
   effectKey?: 'dark-reader' | 'cookie-reject' | 'clean-reader' | 'json-view';
 }
 
+export type AppearanceFontId = 'sans' | 'system' | 'display' | 'serif' | 'mono';
+export type AppearanceRadiusId = 'sharp' | 'compact' | 'default' | 'rounded' | 'pill';
+export type AppearanceDensityId = 'compact' | 'comfortable' | 'spacious';
+export type AppearanceTabShapeId = 'rounded' | 'classic' | 'flat';
+export type AppearanceOmniboxStyleId = 'pill' | 'rounded' | 'flat' | 'underline';
+export type NtpBackgroundMode = 'theme' | 'glow' | 'gradient' | 'solid' | 'image';
+
+export interface ThemePalette {
+  scheme: 'dark' | 'light';
+  frame: string;
+  toolbar: string;
+  bg: string;
+  surface: string;
+  surfaceElevated: string;
+  omnibox: string;
+  border: string;
+  text: string;
+  muted: string;
+  accent: string;
+}
+
+export interface CustomThemePreset {
+  id: string;
+  name: string;
+  tagline: string;
+  category?: 'site' | 'palette' | 'user';
+  palette: ThemePalette;
+  fontFamily?: AppearanceFontId;
+  radiusScale?: AppearanceRadiusId;
+  omniboxStyle?: AppearanceOmniboxStyleId;
+  tabShape?: AppearanceTabShapeId;
+  ntpGradientFrom?: string;
+  ntpGradientTo?: string;
+}
+
+export type AppearanceTabWidthId = 'compact' | 'standard' | 'wide' | 'fill';
+export type AppearanceBorderWeightId = 'none' | 'subtle' | 'standard' | 'crisp';
+export type AppearanceLetterSpacingId = 'tight' | 'normal' | 'relaxed';
+export type NtpClockFontId = 'display' | 'sans' | 'mono' | 'serif';
+export type NtpClockSizeId = 'small' | 'medium' | 'large';
+export type NtpSearchWidthId = 'compact' | 'standard' | 'wide';
+
+export interface NtpAppearanceConfig {
+  showClock: boolean;
+  clock24h: boolean;
+  clockFont?: NtpClockFontId;
+  clockSize?: NtpClockSizeId;
+  showDate: boolean;
+  showBranding: boolean;
+  showShortcuts: boolean;
+  showTopStats: boolean;
+  greeting?: string;
+  searchBarWidth?: NtpSearchWidthId;
+  backgroundMode: NtpBackgroundMode;
+  backgroundColor?: string;
+  gradientFrom?: string;
+  gradientTo?: string;
+  gradientAngle?: number;
+  imageUrl?: string;
+  imageDim?: number;
+  imageBlur?: number;
+}
+
+export interface AppearanceConfig {
+  activePresetId?: string | null;
+  customPalette?: Partial<ThemePalette> | null;
+  fontFamily?: AppearanceFontId;
+  uiScale?: number; // 85..125 percent
+  letterSpacing?: AppearanceLetterSpacingId;
+  radiusScale?: AppearanceRadiusId;
+  toolbarDensity?: AppearanceDensityId;
+  tabShape?: AppearanceTabShapeId;
+  tabWidth?: AppearanceTabWidthId;
+  sidebarWidth?: number; // 190..300 px
+  borderWeight?: AppearanceBorderWeightId;
+  glassMode?: boolean;
+  omniboxStyle?: AppearanceOmniboxStyleId;
+  customCss?: string;
+  ntp?: NtpAppearanceConfig;
+}
+
 export interface BrowserSettings {
   searchEngine: SearchEngineId;
   theme: BrowserTheme;
@@ -261,9 +342,14 @@ export interface BrowserSettings {
   spellCheckEnabled?: boolean;
   reduceMotion?: boolean;
   showDownloadsButton?: boolean;
+  showSplitButton?: boolean;
+  showPasswordsButton?: boolean;
+  showProfileButton?: boolean;
   globalPrivacyControl?: boolean;
   passwordAutofillEnabled?: boolean;
   vaultAutoLockMinutes?: number;
+  appearance?: AppearanceConfig;
+  customThemes?: CustomThemePreset[];
 }
 
 export interface BrowserStore {

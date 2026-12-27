@@ -88,7 +88,7 @@ export function PasswordVaultPopover({
           <p className="leading-relaxed text-[var(--diynosk-muted)]">
             {isDesktop
               ? vaultStatus.error ?? 'Windows Credential Manager is unavailable.'
-              : 'Passwords are never saved to browser storage. Use the Diynosk Windows desktop app for encrypted OS-keyring storage.'}
+              : 'Passwords are never saved to browser storage. Use the Dwok Windows desktop app for encrypted OS-keyring storage.'}
           </p>
           <button
             type="button"

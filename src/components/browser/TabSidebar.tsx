@@ -56,7 +56,8 @@ export function TabSidebar({
   return (
     <aside
       aria-label="Tab sidebar"
-      className="flex h-full w-[232px] shrink-0 flex-col border-r border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] p-2.5 text-[var(--diynosk-text)]"
+      style={{ width: 'var(--diynosk-sidebar-w, 232px)' }}
+      className="flex h-full shrink-0 flex-col border-r border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] p-2.5 text-[var(--diynosk-text)]"
     >
       <div className="flex gap-1.5">
         <button

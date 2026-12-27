@@ -108,6 +108,7 @@ import {
   resolveSearchBang,
   stripTrackingParams,
 } from '../../utils/url';
+import { applyAppearanceToDocument } from '../../utils/themes';
 import { BookmarkBarMenuState } from './BookmarkEditorPopover';
 import { BrowserDrawer } from './BrowserDrawer';
 import { ClearDataModal, ClearDataPayload } from './ClearDataModal';
@@ -382,24 +383,21 @@ export function BrowserShell() {
     return () => window.clearInterval(timer);
   }, [hasActiveDownloads]);
 
-  // Sync theme, accent CSS vars, font size & reduce-motion preference
+  // Sync full theme palette, accent, typography, radius, density, NTP & custom CSS live
   useEffect(() => {
-    document.documentElement.dataset.theme = store.settings.theme;
-    document.documentElement.dataset.reduceMotion = store.settings.reduceMotion
-      ? 'true'
-      : 'false';
-    document.documentElement.dataset.fontSize =
-      store.settings.fontSizePreset ?? 'medium';
-    document.documentElement.classList.toggle('dark', store.settings.theme !== 'light');
-    document.documentElement.style.setProperty(
-      '--diynosk-accent',
-      store.settings.accentColor
+    applyAppearanceToDocument(
+      store.settings.theme,
+      store.settings.accentColor,
+      store.settings.fontSizePreset ?? 'medium',
+      Boolean(store.settings.reduceMotion),
+      store.settings.appearance
     );
   }, [
     store.settings.theme,
     store.settings.accentColor,
     store.settings.reduceMotion,
     store.settings.fontSizePreset,
+    store.settings.appearance,
   ]);
 
   // Bootstrap and subscribe to Tauri v2 backend events when running on Windows desktop
@@ -2835,16 +2833,19 @@ export function BrowserShell() {
             adblockEnabled={store.settings.adblockEnabled}
             siteShieldsPaused={siteShieldsPaused}
             isBookmarked={isBookmarked}
-            isInReadingList={isInReadingList}
             canGoBack={canGoBack}
             canGoForward={canGoForward}
             bookmarksBarVisible={store.settings.bookmarksBarVisible}
             showHomeButton={store.settings.showHomeButton !== false}
-            showDownloadsButton={store.settings.showDownloadsButton !== false}
+            showDownloadsButton={store.settings.showDownloadsButton === true}
+            showSplitButton={store.settings.showSplitButton === true}
+            showPasswordsButton={store.settings.showPasswordsButton === true}
+            showProfileButton={store.settings.showProfileButton === true}
             bookmarks={store.bookmarks}
             history={store.history}
             customSearchShortcuts={store.settings.customSearchShortcuts ?? []}
             splitActive={Boolean(splitTab)}
+            sidebarActive={store.settings.tabLayout === 'sidebar' && sidebarOpen}
             readerMode={readerMode}
             activeProfile={store.settings.activeProfile}
             extensions={store.extensions ?? BUILTIN_EXTENSIONS}
@@ -2862,8 +2863,15 @@ export function BrowserShell() {
             onReload={handleReload}
             onGoHome={handleGoHome}
             onToggleBookmark={(anchor) => handleToggleBookmark(anchor)}
-            onSaveToReadingList={handleSaveToReadingList}
             onToggleSplit={handleToggleSplit}
+            onToggleSidebar={() => {
+              if (store.settings.tabLayout === 'sidebar' && sidebarOpen) {
+                handleUpdateSettings({ tabLayout: 'topbar' });
+              } else {
+                handleUpdateSettings({ tabLayout: 'sidebar' });
+                setSidebarOpen(true);
+              }
+            }}
             onToggleReaderMode={handleToggleReaderMode}
             onTogglePopover={(pop, anchor) => {
               setActivePopover((prev) => {
@@ -2871,10 +2879,6 @@ export function BrowserShell() {
                 setPopoverAnchor(anchor ?? null);
                 return pop;
               });
-            }}
-            onOpenFind={() => {
-              setFindOpen(true);
-              window.setTimeout(() => findInputRef.current?.focus(), 0);
             }}
             onNavigateBookmark={(url, newTab) =>
               newTab ? handleNewTab(false, url) : handleNavigate(url)
@@ -2920,6 +2924,7 @@ export function BrowserShell() {
               searchEngine={store.settings.searchEngine}
               theme={store.settings.theme}
               accentColor={store.settings.accentColor}
+              appearance={store.settings.appearance}
               totalBlocked={store.totalBlocked}
               adblockEnabled={store.settings.adblockEnabled}
               fingerprintProtection={store.settings.fingerprintProtection}
@@ -3076,6 +3081,7 @@ export function BrowserShell() {
           extensions={store.extensions ?? BUILTIN_EXTENSIONS}
           onToggleExtension={handleToggleExtension}
           onToggleExtensionPin={handleToggleExtensionPin}
+          onRemoveExtension={handleRemoveExtension}
           downloads={downloads}
           onPauseDownload={handlePauseDownload}
           onResumeDownload={handleResumeDownload}

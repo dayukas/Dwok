@@ -1,162 +1,322 @@
-import { CSSProperties } from 'react';
-import { FolderPlus, Pin, PinOff, Puzzle, Settings2 } from 'lucide-react';
+import { CSSProperties, useState } from 'react';
+import {
+  BookOpen,
+  Braces,
+  Check,
+  Cookie,
+  Moon,
+  MoreVertical,
+  Pin,
+  PinOff,
+  Puzzle,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { BrowserExtensionItem } from '../../types/browser';
+
+/**
+ * Clean monochrome/subtle glyph for extension rows and pinned toolbar slots.
+ * Replaces loud colored square letter badges with native-feeling icons.
+ */
+export function ExtensionGlyph({
+  ext,
+  size = 16,
+}: {
+  ext: BrowserExtensionItem;
+  size?: number;
+}) {
+  const iconStyle = { width: size, height: size };
+  switch (ext.effectKey) {
+    case 'cookie-reject':
+      return (
+        <Cookie
+          style={iconStyle}
+          className={ext.enabled ? 'text-[#34D399]' : 'text-[var(--diynosk-muted)]'}
+          aria-hidden="true"
+        />
+      );
+    case 'json-view':
+      return (
+        <Braces
+          style={iconStyle}
+          className={ext.enabled ? 'text-[#FBBF24]' : 'text-[var(--diynosk-muted)]'}
+          aria-hidden="true"
+        />
+      );
+    case 'clean-reader':
+      return (
+        <BookOpen
+          style={iconStyle}
+          className={ext.enabled ? 'text-[#60A5FA]' : 'text-[var(--diynosk-muted)]'}
+          aria-hidden="true"
+        />
+      );
+    case 'dark-reader':
+      return (
+        <Moon
+          style={iconStyle}
+          className={ext.enabled ? 'text-[#C4B5FD]' : 'text-[var(--diynosk-muted)]'}
+          aria-hidden="true"
+        />
+      );
+    default: {
+      const initial = ext.name.trim().charAt(0).toUpperCase();
+      if (!initial) {
+        return (
+          <Puzzle
+            style={iconStyle}
+            className="text-[var(--diynosk-muted)]"
+            aria-hidden="true"
+          />
+        );
+      }
+      return (
+        <span
+          style={{ width: size + 2, height: size + 2 }}
+          className="inline-flex shrink-0 items-center justify-center rounded-[4px] bg-[var(--diynosk-hover)] text-[10px] font-semibold text-[var(--diynosk-text)]"
+          aria-hidden="true"
+        >
+          {initial}
+        </span>
+      );
+    }
+  }
+}
 
 interface ExtensionsPopoverProps {
   style: CSSProperties;
   extensions: BrowserExtensionItem[];
-  accentColor: string;
   onToggleExtension: (id: string) => void;
   onTogglePin: (id: string) => void;
+  onRemoveExtension?: (id: string) => void;
   onOpenManage: () => void;
   onClose: () => void;
 }
 
 /**
- * Chrome / Brave-style anchored toolbar popover for managing pinned and active extensions.
+ * Brave/Chrome-style Extensions toolbar popover:
+ * clean title + close button, calm grouped rows with pin/unpin and 3-dot overflow menu,
+ * and a single Manage extensions footer row.
  */
 export function ExtensionsPopover({
   style,
   extensions,
-  accentColor,
   onToggleExtension,
   onTogglePin,
+  onRemoveExtension,
   onOpenManage,
   onClose,
 }: ExtensionsPopoverProps) {
-  const ordered = [...extensions].sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
-  const activeCount = extensions.filter((e) => e.enabled).length;
+  const sorted = [...extensions].sort((a, b) => a.name.localeCompare(b.name));
+  const active = sorted.filter((ext) => ext.enabled);
+  const disabled = sorted.filter((ext) => !ext.enabled);
+
+  const renderRow = (ext: BrowserExtensionItem, openUp = false) => {
+    const menuOpen = openMenuId === ext.id;
+    return (
+      <div
+        key={ext.id}
+        className="relative flex items-center gap-3 rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+      >
+        <div
+          className={`flex h-5 w-5 shrink-0 items-center justify-center transition-opacity ${
+            ext.enabled ? 'opacity-100' : 'opacity-45'
+          }`}
+        >
+          <ExtensionGlyph ext={ext} size={16} />
+        </div>
+
+        <span
+          className={`min-w-0 flex-1 truncate text-[13px] ${
+            ext.enabled ? 'text-[var(--diynosk-text)]' : 'text-[var(--diynosk-muted)]'
+          }`}
+        >
+          {ext.name}
+        </span>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onTogglePin(ext.id)}
+            aria-label={ext.pinned ? `Unpin ${ext.name}` : `Pin ${ext.name}`}
+            aria-pressed={ext.pinned}
+            title={ext.pinned ? 'Unpin' : 'Pin'}
+            className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--diynosk-hover)] ${
+              ext.pinned
+                ? 'text-[var(--diynosk-text)]'
+                : 'text-[var(--diynosk-muted)] hover:text-[var(--diynosk-text)]'
+            }`}
+          >
+            {ext.pinned ? (
+              <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpenMenuId((prev) => (prev === ext.id ? null : ext.id));
+            }}
+            aria-label={`More options for ${ext.name}`}
+            aria-expanded={menuOpen}
+            title="More options"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+          >
+            <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {menuOpen && (
+          <div
+            role="menu"
+            aria-label={`${ext.name} options`}
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute right-2 z-50 w-44 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-1 text-xs text-[var(--diynosk-text)] shadow-xl ${
+              openUp ? 'bottom-[calc(100%-2px)]' : 'top-[calc(100%-2px)]'
+            }`}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onToggleExtension(ext.id);
+                setOpenMenuId(null);
+              }}
+              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--diynosk-hover)]"
+            >
+              <span>{ext.enabled ? 'Disable' : 'Enable'}</span>
+              {ext.enabled && <Check className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onTogglePin(ext.id);
+                setOpenMenuId(null);
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--diynosk-hover)]"
+            >
+              {ext.pinned ? 'Unpin from toolbar' : 'Pin to toolbar'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuId(null);
+                onClose();
+                onOpenManage();
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--diynosk-hover)]"
+            >
+              Manage extension
+            </button>
+            {ext.source !== 'builtin' && onRemoveExtension && (
+              <>
+                <div className="my-1 border-t border-[var(--diynosk-border)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onRemoveExtension(ext.id);
+                    setOpenMenuId(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[#F87171] hover:bg-[var(--diynosk-hover)]"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Remove</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
       role="dialog"
       aria-label="Extensions"
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (openMenuId) setOpenMenuId(null);
+      }}
       style={style}
-      className="fixed w-80 overflow-hidden rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] shadow-2xl"
+      className="fixed w-[312px] overflow-visible rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-[var(--diynosk-border)] px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <Puzzle className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-          <span className="text-xs font-semibold">Extensions</span>
-        </div>
-        <span className="font-mono-tabular text-[11px] text-[var(--diynosk-muted)]">
-          {activeCount} active
-        </span>
+      <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
+        <h2 className="text-[15px] font-semibold tracking-tight">Extensions</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close extensions"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
 
-      <div className="diynosk-scroll max-h-72 divide-y divide-[var(--diynosk-border)]/70 overflow-y-auto px-2 py-1">
-        {ordered.length === 0 ? (
-          <div className="px-2 py-6 text-center text-xs text-[var(--diynosk-muted)]">
-            No extensions installed yet.
-          </div>
+      <div
+        className={`diynosk-scroll px-1.5 pb-2 ${
+          sorted.length > 6 ? 'max-h-80 overflow-y-auto' : 'overflow-visible'
+        }`}
+      >
+        {sorted.length === 0 ? (
+          <p className="px-3 py-6 text-center text-xs text-[var(--diynosk-muted)]">
+            No extensions installed.
+          </p>
         ) : (
-          ordered.map((ext) => {
-            const initial = ext.name.trim().charAt(0).toUpperCase() || 'E';
-            return (
-              <div
-                key={ext.id}
-                className="flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
-              >
-                <div
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold text-white transition-opacity ${
-                    ext.enabled ? 'opacity-100' : 'opacity-40'
-                  }`}
-                  style={{ backgroundColor: ext.accent }}
-                >
-                  {initial}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`truncate text-xs font-medium ${
-                        ext.enabled ? 'text-[var(--diynosk-text)]' : 'text-[var(--diynosk-muted)]'
-                      }`}
-                    >
-                      {ext.name}
-                    </span>
-                    <span className="font-mono-tabular shrink-0 text-[10px] text-[var(--diynosk-muted)]">
-                      v{ext.version}
-                    </span>
+          <>
+            {active.length > 0 && (
+              <div>
+                <div className="px-2.5 pt-1 pb-1.5">
+                  <div className="text-[13px] font-semibold text-[var(--diynosk-text)]">
+                    Active
                   </div>
-                  <div className="truncate text-[10px] text-[var(--diynosk-muted)]">
-                    {ext.source === 'builtin'
-                      ? 'Built-in'
-                      : ext.source === 'webstore'
-                        ? `Web Store · MV${ext.manifestVersion}`
-                        : `Unpacked · MV${ext.manifestVersion}`}
-                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--diynosk-muted)]">
+                    Enabled extensions available on your tabs.
+                  </p>
                 </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onTogglePin(ext.id)}
-                    aria-label={ext.pinned ? `Unpin ${ext.name}` : `Pin ${ext.name}`}
-                    aria-pressed={ext.pinned}
-                    title={ext.pinned ? 'Unpin from toolbar' : 'Pin to toolbar'}
-                    className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--diynosk-hover)] ${
-                      ext.pinned ? 'text-[var(--diynosk-text)]' : 'text-[var(--diynosk-muted)]'
-                    }`}
-                  >
-                    {ext.pinned ? (
-                      <Pin className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                    ) : (
-                      <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={ext.enabled}
-                    aria-label={`Toggle ${ext.name}`}
-                    onClick={() => onToggleExtension(ext.id)}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                      ext.enabled ? '' : 'bg-[var(--diynosk-muted)]/30'
-                    }`}
-                    style={ext.enabled ? { backgroundColor: accentColor } : undefined}
-                  >
-                    <span
-                      className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-                        ext.enabled ? 'translate-x-[18px]' : 'translate-x-[3px]'
-                      }`}
-                    />
-                  </button>
+                <div className="space-y-0.5">
+                  {active.map((ext, i) =>
+                    renderRow(ext, disabled.length === 0 && i >= active.length - 1 && active.length >= 2)
+                  )}
                 </div>
               </div>
-            );
-          })
+            )}
+
+            {disabled.length > 0 && (
+              <div className={active.length > 0 ? 'mt-2.5 border-t border-[var(--diynosk-border)]/70 pt-2' : ''}>
+                <div className="px-2.5 pb-1 text-[12px] font-medium text-[var(--diynosk-muted)]">
+                  Turned off
+                </div>
+                <div className="space-y-0.5">
+                  {disabled.map((ext, i) =>
+                    renderRow(ext, sorted.length >= 3 && i >= disabled.length - 2)
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      <div className="space-y-0.5 border-t border-[var(--diynosk-border)] p-1.5">
+      <div className="border-t border-[var(--diynosk-border)] p-1.5">
         <button
           type="button"
           onClick={() => {
             onClose();
             onOpenManage();
           }}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+          className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
         >
-          <FolderPlus className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
-          <span>Install from Chrome Web Store…</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenManage();
-          }}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-        >
-          <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <Settings className="h-4 w-4 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
           <span>Manage extensions</span>
         </button>
       </div>

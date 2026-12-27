@@ -103,9 +103,211 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  font-family: var(--font-sans);
+  font-family: var(--diynosk-font-ui, var(--font-sans));
   background-color: var(--diynosk-bg);
   color: var(--diynosk-text);
+}
+
+:root {
+  --diynosk-font-ui: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --diynosk-toolbar-h: 44px;
+  --diynosk-tab-h: 38px;
+  --diynosk-ui-radius: 10px;
+}
+
+/* Density */
+html[data-density="compact"] {
+  --diynosk-toolbar-h: 38px;
+  --diynosk-tab-h: 32px;
+}
+html[data-density="comfortable"] {
+  --diynosk-toolbar-h: 44px;
+  --diynosk-tab-h: 38px;
+}
+html[data-density="spacious"] {
+  --diynosk-toolbar-h: 52px;
+  --diynosk-tab-h: 44px;
+}
+
+.diynosk-toolbar-row {
+  height: var(--diynosk-toolbar-h);
+}
+
+.diynosk-chrome-header {
+  height: var(--diynosk-tab-h);
+}
+
+/* Corner Radius Scale (applied seamlessly across browser chrome, dialogs, cards & buttons) */
+html[data-radius="sharp"] .diynosk-radius-surface,
+html[data-radius="sharp"] [role="dialog"],
+html[data-radius="sharp"] [role="menu"],
+html[data-radius="sharp"] [role="listbox"] {
+  border-radius: 2px !important;
+}
+html[data-radius="sharp"] .diynosk-radius-control {
+  border-radius: 2px !important;
+}
+
+html[data-radius="compact"] .diynosk-radius-surface,
+html[data-radius="compact"] [role="dialog"],
+html[data-radius="compact"] [role="menu"],
+html[data-radius="compact"] [role="listbox"] {
+  border-radius: 6px !important;
+}
+html[data-radius="compact"] .diynosk-radius-control {
+  border-radius: 4px !important;
+}
+
+html[data-radius="rounded"] .diynosk-radius-surface,
+html[data-radius="rounded"] [role="dialog"],
+html[data-radius="rounded"] [role="menu"],
+html[data-radius="rounded"] [role="listbox"] {
+  border-radius: 18px !important;
+}
+html[data-radius="rounded"] .diynosk-radius-control {
+  border-radius: 12px !important;
+}
+
+html[data-radius="pill"] .diynosk-radius-surface,
+html[data-radius="pill"] [role="dialog"],
+html[data-radius="pill"] [role="menu"],
+html[data-radius="pill"] [role="listbox"] {
+  border-radius: 22px !important;
+}
+html[data-radius="pill"] .diynosk-radius-control {
+  border-radius: 999px !important;
+}
+
+/* Omnibox style overrides */
+html[data-omnibox-style="rounded"] #diynosk-omnibox-form {
+  border-radius: 8px;
+}
+html[data-omnibox-style="flat"] #diynosk-omnibox-form {
+  border-radius: 6px;
+  border-color: var(--diynosk-border);
+  background-color: transparent;
+}
+html[data-omnibox-style="underline"] #diynosk-omnibox-form {
+  border-radius: 0;
+  border-top-color: transparent;
+  border-left-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: var(--diynosk-border);
+  background-color: transparent;
+}
+html[data-omnibox-style="underline"] #diynosk-omnibox-form:focus-within {
+  border-bottom-color: var(--diynosk-accent);
+  background-color: transparent;
+}
+
+/* Tab shape overrides */
+html[data-tab-shape="classic"] .diynosk-tab-item {
+  border-radius: 4px 4px 0 0 !important;
+}
+html[data-tab-shape="flat"] .diynosk-tab-item {
+  border-radius: 0 !important;
+  border-bottom: 2px solid transparent;
+}
+html[data-tab-shape="flat"] .diynosk-tab-item[data-active="true"] {
+  border-bottom-color: var(--diynosk-accent);
+}
+html[data-tab-shape="flat"] .diynosk-tab-shoulder,
+html[data-tab-shape="classic"] .diynosk-tab-shoulder {
+  display: none !important;
+}
+
+/* Tab width options */
+html[data-tab-width="compact"] .diynosk-tab-item:not([data-pinned="true"]) {
+  width: 136px !important;
+  min-width: 96px !important;
+}
+html[data-tab-width="wide"] .diynosk-tab-item:not([data-pinned="true"]) {
+  width: 240px !important;
+  max-width: 280px !important;
+}
+html[data-tab-width="fill"] .diynosk-tab-item:not([data-pinned="true"]) {
+  flex: 1 1 0% !important;
+  width: auto !important;
+  max-width: 280px !important;
+  min-width: 80px !important;
+}
+
+/* Border weight */
+html[data-border-weight="none"] {
+  --diynosk-border: transparent;
+}
+html[data-border-weight="subtle"] .diynosk-toolbar-row,
+html[data-border-weight="subtle"] [role="dialog"],
+html[data-border-weight="subtle"] [role="menu"] {
+  border-color: color-mix(in srgb, var(--diynosk-border) 55%, transparent);
+}
+html[data-border-weight="crisp"] .diynosk-toolbar-row,
+html[data-border-weight="crisp"] #diynosk-omnibox-form,
+html[data-border-weight="crisp"] [role="dialog"],
+html[data-border-weight="crisp"] [role="menu"] {
+  border-color: color-mix(in srgb, var(--diynosk-text) 24%, var(--diynosk-border));
+}
+
+/* Letter spacing */
+html[data-letter-spacing="tight"] body {
+  letter-spacing: -0.015em;
+}
+html[data-letter-spacing="normal"] body {
+  letter-spacing: 0;
+}
+html[data-letter-spacing="relaxed"] body {
+  letter-spacing: 0.02em;
+}
+
+/* Frosted glass elevation mode */
+html[data-glass="true"] [role="dialog"],
+html[data-glass="true"] [role="menu"],
+html[data-glass="true"] [role="listbox"] {
+  background-color: color-mix(in srgb, var(--diynosk-surface-elevated) 78%, transparent) !important;
+  backdrop-filter: blur(22px) saturate(150%);
+}
+html[data-glass="true"] .diynosk-toolbar-row {
+  background-color: color-mix(in srgb, var(--diynosk-toolbar) 86%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* Dynamic accent selection */
+::selection {
+  background-color: var(--diynosk-accent);
+  color: #ffffff;
+}
+
+/* Sleek custom range slider matching browser theme */
+input[type="range"].diynosk-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--diynosk-border);
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].diynosk-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--diynosk-text);
+  border: 2px solid var(--diynosk-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease;
+}
+input[type="range"].diynosk-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+input[type="range"].diynosk-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--diynosk-text);
+  border: 2px solid var(--diynosk-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .font-display {

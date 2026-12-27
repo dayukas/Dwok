@@ -1,6 +1,7 @@
 import {
   Bookmark,
   BookMarked,
+  Check,
   ChevronRight,
   Columns2,
   Copy,
@@ -24,7 +25,7 @@ import {
   Search,
   Settings,
   Trash2,
-  UserCheck,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -96,6 +97,7 @@ interface OmniboxPopoversProps {
   extensions?: BrowserExtensionItem[];
   onToggleExtension?: (id: string) => void;
   onToggleExtensionPin?: (id: string) => void;
+  onRemoveExtension?: (id: string) => void;
   downloads?: DownloadItem[];
   onPauseDownload?: (id: string) => void;
   onResumeDownload?: (id: string) => void;
@@ -169,6 +171,7 @@ export function OmniboxPopovers({
   extensions = [],
   onToggleExtension,
   onToggleExtensionPin,
+  onRemoveExtension,
   downloads = [],
   onPauseDownload,
   onResumeDownload,
@@ -227,11 +230,11 @@ export function OmniboxPopovers({
       {/* Extensions Toolbar Popover */}
       {activePopover === 'extensions' && (
         <ExtensionsPopover
-          style={anchoredStyle(popoverAnchor, 320, true)}
+          style={anchoredStyle(popoverAnchor, 312, true)}
           extensions={extensions}
-          accentColor={settings.accentColor}
           onToggleExtension={(id) => onToggleExtension?.(id)}
           onTogglePin={(id) => onToggleExtensionPin?.(id)}
+          onRemoveExtension={(id) => onRemoveExtension?.(id)}
           onOpenManage={() => onOpenSettingsSection('extensions')}
           onClose={onClosePopover}
         />
@@ -309,7 +312,7 @@ export function OmniboxPopovers({
             />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold">
-                {activeTab?.isInternal ? 'Diynosk Page' : getDisplayHost(origin)}
+                {activeTab?.isInternal ? 'Dwok Page' : getDisplayHost(origin)}
               </div>
               <div className="text-[11px] text-[var(--diynosk-muted)]">
                 {activeTab?.isInternal
@@ -436,22 +439,31 @@ export function OmniboxPopovers({
         </div>
       )}
 
-      {/* Profile / Identity Popover */}
+      {/* Profiles Popover */}
       {activePopover === 'profile' && (
         <div
           role="dialog"
-          aria-label="Browser profiles"
+          aria-label="Profiles"
           onClick={(e) => e.stopPropagation()}
-          style={anchoredStyle(popoverAnchor, 260, true)}
-          className="fixed w-64 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-2.5 text-[var(--diynosk-text)] shadow-2xl"
+          style={anchoredStyle(popoverAnchor, 276, true)}
+          className="fixed w-[276px] overflow-hidden rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] shadow-2xl"
         >
-          <div className="flex items-center gap-2 border-b border-[var(--diynosk-border)] px-1 pb-2 text-xs font-semibold">
-            <UserCheck className="h-4 w-4" style={{ color: settings.accentColor }} />
-            <span>Profiles &amp; Identities</span>
+          <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
+            <h2 className="text-[15px] font-semibold tracking-tight">Profiles</h2>
+            <button
+              type="button"
+              onClick={onClosePopover}
+              aria-label="Close profiles"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
-          <div className="mt-2 space-y-1">
+
+          <div className="space-y-0.5 px-1.5 pb-2">
             {allProfiles.map((prof) => {
               const selected = settings.activeProfile === prof.id;
+              const initial = prof.label.trim().charAt(0).toUpperCase() || 'P';
               return (
                 <button
                   key={prof.id}
@@ -463,33 +475,48 @@ export function OmniboxPopovers({
                     });
                     onClosePopover();
                   }}
-                  className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors ${
-                    selected
-                      ? 'bg-[var(--diynosk-hover)] text-[var(--diynosk-text)]'
-                      : 'text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]'
+                  className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--diynosk-hover)] ${
+                    selected ? 'bg-[var(--diynosk-hover)]' : ''
                   }`}
                 >
-                  <span className="flex items-center justify-between text-xs font-medium">
-                    <span>{prof.label}</span>
-                    <span className="font-mono-tabular text-[10px] opacity-70">
-                      {prof.platformHint}
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--diynosk-omnibox)] text-xs font-semibold text-[var(--diynosk-text)]"
+                    aria-hidden="true"
+                  >
+                    {initial}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-[var(--diynosk-text)]">
+                      {prof.label}
+                    </span>
+                    <span className="block truncate text-[11px] text-[var(--diynosk-muted)]">
+                      {prof.note}
                     </span>
                   </span>
-                  <span className="text-[11px] opacity-80">{prof.note}</span>
+                  {selected && (
+                    <Check
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-text)]"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onClosePopover();
-              onOpenSettingsSection('profiles');
-            }}
-            className="mt-2 w-full rounded-lg border border-[var(--diynosk-border)] py-1.5 text-center text-[11px] font-medium text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-          >
-            Manage profiles in Settings
-          </button>
+
+          <div className="border-t border-[var(--diynosk-border)] p-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClosePopover();
+                onOpenSettingsSection('profiles');
+              }}
+              className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+            >
+              <Settings className="h-4 w-4 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
+              <span>Manage profiles</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -521,11 +548,11 @@ export function OmniboxPopovers({
             role="menu"
             aria-label="Browser menu"
             onClick={(e) => e.stopPropagation()}
-            style={anchoredStyle(popoverAnchor, 316, true)}
-            className="diynosk-scroll fixed max-h-[calc(100vh-56px)] w-[316px] overflow-y-auto rounded-2xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-3 text-xs text-[var(--diynosk-text)] shadow-2xl"
+            style={anchoredStyle(popoverAnchor, 304, true)}
+            className="diynosk-scroll fixed max-h-[calc(100vh-56px)] w-[304px] overflow-y-auto rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] py-1.5 text-[12.5px] text-[var(--diynosk-text)] shadow-2xl"
           >
             {/* Top 3 Quick-Action Tiles */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1.5 px-2 pb-1.5">
               <button
                 type="button"
                 role="menuitem"
@@ -533,7 +560,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onNewTab(false);
                 }}
-                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <Plus className="h-4 w-4 text-[var(--diynosk-text)]" aria-hidden="true" />
                 <span className="whitespace-nowrap">New tab</span>
@@ -546,7 +573,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onToggleSplit();
                 }}
-                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <Columns2 className="h-4 w-4 text-[var(--diynosk-text)]" aria-hidden="true" />
                 <span className="whitespace-nowrap">Split view</span>
@@ -559,51 +586,50 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onNewTab(true);
                 }}
-                className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-medium transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <EyeOff className="h-4 w-4 text-[#A78BFA]" aria-hidden="true" />
                 <span className="whitespace-nowrap">Private</span>
               </button>
             </div>
 
-            {/* Section: Your Diynosk */}
-            <div className="mt-3 mb-1.5 px-1 text-[11px] font-semibold tracking-tight text-[var(--diynosk-text)]">
-              Your Diynosk
+            <div className="my-1 border-t border-[var(--diynosk-border)]" />
+
+            {/* Profile row */}
+            <div className="px-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClosePopover();
+                  onOpenSettingsSection('profiles');
+                }}
+                className="flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--diynosk-hover)]"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--diynosk-omnibox)] text-[11px] font-semibold text-[var(--diynosk-text)]">
+                    {profileInitial}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium text-[var(--diynosk-text)]">
+                      {googleEmail || activeProf.label}
+                    </div>
+                    {googleEmail && (
+                      <div className="truncate text-[10px] text-[var(--diynosk-muted)]">
+                        {gmailUnreadCount !== null
+                          ? `${gmailUnreadCount} unread in Gmail`
+                          : 'Google connected'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
+              </button>
             </div>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onClosePopover();
-                onOpenSettingsSection('profiles');
-              }}
-              className="mb-2 flex w-full items-center justify-between gap-2.5 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--diynosk-hover)]"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                  style={{ backgroundColor: settings.accentColor }}
-                >
-                  {profileInitial}
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-[var(--diynosk-text)]">
-                    {googleEmail || activeProf.label}
-                  </div>
-                  <div className="font-mono-tabular truncate text-[10px] text-[var(--diynosk-muted)]">
-                    {googleEmail
-                      ? gmailUnreadCount !== null
-                        ? `${gmailUnreadCount} unread in Gmail`
-                        : 'Google connected'
-                      : `Local profile · ${activeProf.fingerprintMode}`}
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--diynosk-muted)]" aria-hidden="true" />
-            </button>
+            <div className="my-1 border-t border-[var(--diynosk-border)]" />
 
-            <div className="divide-y divide-[var(--diynosk-border)]/70 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)]">
+            <div className="space-y-0.5 px-1.5">
               <button
                 type="button"
                 role="menuitem"
@@ -611,7 +637,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenSettingsSection('passwords');
                 }}
-                className="flex w-full items-center justify-between rounded-t-xl px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <KeyRound className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -627,7 +653,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenDrawer('history');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <History className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -643,7 +669,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenDrawer('downloads');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Download className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -667,7 +693,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenDrawer('bookmarks');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -683,7 +709,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenDrawer('reading-list');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <BookMarked className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -699,7 +725,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenSettingsSection('extensions');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Puzzle className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -715,7 +741,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenClearData();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2.5 text-[#F87171] transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[#F87171] transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -725,23 +751,20 @@ export function OmniboxPopovers({
               </button>
             </div>
 
-            {/* Section: Tools and actions */}
-            <div className="mt-3 mb-1.5 px-1 text-[11px] font-semibold tracking-tight text-[var(--diynosk-text)]">
-              Tools and actions
-            </div>
+            <div className="my-1 border-t border-[var(--diynosk-border)]" />
 
-            {/* Grouped Zoom + Fullscreen Bar */}
-            <div className="mb-2 flex items-center justify-between rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 py-2">
+            {/* Zoom + Fullscreen row */}
+            <div className="flex items-center justify-between px-4 py-1.5">
               <span className="flex items-center gap-2.5">
                 <ZoomIn className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
                 Zoom
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => onSetZoom(stepZoom(currentZoom, -1))}
                   aria-label="Zoom out"
-                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                  className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--diynosk-hover)]"
                 >
                   <Minus className="h-3 w-3" aria-hidden="true" />
                 </button>
@@ -757,17 +780,17 @@ export function OmniboxPopovers({
                   type="button"
                   onClick={() => onSetZoom(stepZoom(currentZoom, 1))}
                   aria-label="Zoom in"
-                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                  className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--diynosk-hover)]"
                 >
                   <Plus className="h-3 w-3" aria-hidden="true" />
                 </button>
-                <span className="mx-0.5 h-4 w-px bg-[var(--diynosk-border)]" aria-hidden="true" />
+                <span className="mx-0.5 h-3.5 w-px bg-[var(--diynosk-border)]" aria-hidden="true" />
                 <button
                   type="button"
                   onClick={handleToggleFullscreen}
                   aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                   title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                  className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] hover:bg-[var(--diynosk-hover)]"
+                  className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--diynosk-hover)]"
                 >
                   {isFullscreen ? (
                     <Minimize2 className="h-3 w-3" aria-hidden="true" />
@@ -778,8 +801,10 @@ export function OmniboxPopovers({
               </div>
             </div>
 
+            <div className="my-1 border-t border-[var(--diynosk-border)]" />
+
             {/* Grouped Page & System Actions */}
-            <div className="divide-y divide-[var(--diynosk-border)]/70 overflow-hidden rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)]">
+            <div className="space-y-0.5 px-1.5">
               <button
                 type="button"
                 role="menuitem"
@@ -788,7 +813,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onRestoreClosedTab();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)] disabled:opacity-40"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)] disabled:opacity-40"
               >
                 <span className="flex items-center gap-2.5">
                   <RotateCcw className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -804,7 +829,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenFind();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Search className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -820,7 +845,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onSleepInactiveTabs();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Moon className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -835,7 +860,7 @@ export function OmniboxPopovers({
                   onUpdateSettings({ bookmarksBarVisible: !settings.bookmarksBarVisible });
                   onClosePopover();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Bookmark className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -853,7 +878,7 @@ export function OmniboxPopovers({
                       onClosePopover();
                       onPrintPage();
                     }}
-                    className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
                   >
                     <span className="flex items-center gap-2.5">
                       <Printer className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -869,7 +894,7 @@ export function OmniboxPopovers({
                       onClosePopover();
                       onCopyCleanUrl();
                     }}
-                    className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
                   >
                     <span className="flex items-center gap-2.5">
                       <Copy className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -878,12 +903,12 @@ export function OmniboxPopovers({
                     <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+C</kbd>
                   </button>
 
-                  <div className="flex items-center justify-between px-3 py-2">
+                  <div className="flex items-center justify-between rounded-lg px-2.5 py-2">
                     <span className="flex items-center gap-2.5">
                       <FileText className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
                       Export page
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
                       {(['markdown', 'text', 'links'] as const).map((fmt) => (
                         <button
                           key={fmt}
@@ -892,7 +917,7 @@ export function OmniboxPopovers({
                             onClosePopover();
                             onExportPage(fmt);
                           }}
-                          className="rounded border border-[var(--diynosk-border)] px-1.5 py-0.5 font-mono text-[10px] uppercase hover:bg-[var(--diynosk-hover)]"
+                          className="rounded px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
                         >
                           {fmt === 'markdown' ? 'MD' : fmt === 'text' ? 'TXT' : 'Links'}
                         </button>
@@ -909,7 +934,7 @@ export function OmniboxPopovers({
                   onClosePopover();
                   onOpenDrawer('devtools');
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <Cpu className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
@@ -919,8 +944,8 @@ export function OmniboxPopovers({
               </button>
             </div>
 
-            {/* Footer Bar matching Chrome Refresh */}
-            <div className="mt-2.5 flex items-center justify-between border-t border-[var(--diynosk-border)] pt-2">
+            {/* Footer Bar */}
+            <div className="mt-1 flex items-center justify-between border-t border-[var(--diynosk-border)] px-2 pt-1.5">
               <button
                 type="button"
                 role="menuitem"

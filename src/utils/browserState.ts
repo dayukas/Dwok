@@ -104,7 +104,7 @@ export function computeMostVisitedSites(
 }
 
 export const ACCENT_PRESETS = [
-  { id: 'diynosk-crimson', label: 'Diynosk Crimson', hex: '#C81E45' },
+  { id: 'diynosk-crimson', label: 'Dwok Crimson', hex: '#C81E45' },
   { id: 'wine-rose', label: 'Wine Rose', hex: '#9D174D' },
   { id: 'rust', label: 'Rust Vermilion', hex: '#D9531E' },
   { id: 'glacier', label: 'Chrome Blue', hex: '#3B82F6' },
@@ -450,7 +450,7 @@ export function getBrowserCommands(): CommandAction[] {
     { id: 'cmd-toggle-sidebar', label: 'Toggle Tab Sidebar', shortcut: 'Ctrl+B', group: 'View' },
     { id: 'cmd-toggle-reader', label: 'Toggle Reader Mode', group: 'View' },
     { id: 'cmd-theme-light', label: 'Switch Theme: Chrome Light', group: 'View' },
-    { id: 'cmd-theme-dark', label: 'Switch Theme: Diynosk Crimson', group: 'View' },
+    { id: 'cmd-theme-dark', label: 'Switch Theme: Dwok Crimson', group: 'View' },
     { id: 'cmd-open-extensions', label: 'Manage Extensions', group: 'View' },
     { id: 'cmd-copy-clean-url', label: 'Copy Clean Link (No Trackers)', shortcut: 'Ctrl+Shift+C', group: 'Page' },
     { id: 'cmd-export-md', label: 'Export Page as Markdown (.md)', group: 'Page' },
@@ -532,7 +532,10 @@ export function createDefaultStore(): BrowserStore {
       preferredLanguage: 'en-US',
       spellCheckEnabled: true,
       reduceMotion: false,
-      showDownloadsButton: true,
+      showDownloadsButton: false,
+      showSplitButton: false,
+      showPasswordsButton: false,
+      showProfileButton: false,
       globalPrivacyControl: true,
       passwordAutofillEnabled: true,
       vaultAutoLockMinutes: 10,

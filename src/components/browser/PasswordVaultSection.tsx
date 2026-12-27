@@ -397,7 +397,7 @@ export function PasswordVaultSection({
                 {isDesktop
                   ? vaultStatus.error ??
                     'Windows Credential Manager could not be reached. Passwords are never saved to plaintext files or browser storage as a fallback.'
-                  : 'For security, passwords are never saved in localStorage, sessionStorage, or plain JSON files. Run the Diynosk Windows desktop app to store logins encrypted with AES-256-GCM and a 256-bit key in Windows Credential Manager (DPAPI).'}
+                  : 'For security, passwords are never saved in localStorage, sessionStorage, or plain JSON files. Run the Dwok Windows desktop app to store logins encrypted with AES-256-GCM and a 256-bit key in Windows Credential Manager (DPAPI).'}
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input

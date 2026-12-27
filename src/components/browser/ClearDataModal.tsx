@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { ClearTimeRange } from '../../types/browser';
+import { SelectMenu } from './SelectMenu';
 
 export interface ClearDataPayload {
   timeRange: ClearTimeRange;
@@ -85,24 +86,19 @@ export function ClearDataModal({
         </div>
 
         <div className="mt-4">
-          <label
-            htmlFor="clear-time-range"
-            className="block text-xs font-medium text-[var(--diynosk-muted)]"
-          >
+          <div className="block text-xs font-medium text-[var(--diynosk-muted)]">
             Time range
-          </label>
-          <select
-            id="clear-time-range"
-            value={timeRange}
-            onChange={(e) => setTimeRange(e.target.value as ClearTimeRange)}
-            className="mt-1.5 h-9 w-full rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs text-[var(--diynosk-text)] focus:border-[var(--diynosk-accent)] focus:outline-none"
-          >
-            {TIME_RANGES.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          </div>
+          <div className="mt-1.5">
+            <SelectMenu
+              ariaLabel="Time range"
+              value={timeRange}
+              options={TIME_RANGES.map((opt) => ({ value: opt.id, label: opt.label }))}
+              onChange={(next) => setTimeRange(next)}
+              className="w-full"
+              menuWidthClass="w-full min-w-[180px]"
+            />
+          </div>
         </div>
 
         <div className="mt-4 space-y-2.5 text-xs">
