@@ -1,0 +1,316 @@
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+use crate::models::{
+    Bookmark, BootstrapPayload, BrowserSettings, BrowserStore, ContentBounds, PinnedSite, TabMeta,
+    NEWTAB_URL,
+};
+use crate::state::{now_millis, AppState};
+use crate::storage::save_store;
+use crate::tabs::{
+    close_tab_impl, create_tab_impl, emit_tabs_changed, navigate_tab_impl, switch_tab_impl,
+    sync_webview_visibility,
+};
+use crate::url_utils::resolve_omnibox_input;
+
+fn active_webview_label(app: &AppHandle, tab_id: &str) -> Option<(String, bool)> {
+    let state = app.state::<AppState>();
+    let guard = state.inner.lock().ok()?;
+    let tab = guard.tabs.iter().find(|t| t.id == tab_id)?;
+    Some((tab.webview_label.clone(), tab.is_internal))
+}
+
+#[tauri::command]
+pub fn get_bootstrap_state(app: AppHandle) -> Result<BootstrapPayload, String> {
+    let version = app.package_info().version.to_string();
+    let state = app.state::<AppState>();
+    let guard = state
+        .inner
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?;
+    Ok(BootstrapPayload {
+        version,
+        tabs: guard.tabs.clone(),
+        active_tab_id: guard.active_tab_id.clone(),
+        store: guard.store.clone(),
+        downloads: guard.downloads.clone(),
+    })
+}
+
+#[tauri::command]
+pub fn create_tab(app: AppHandle, url: Option<String>) -> Result<TabMeta, String> {
+    create_tab_impl(&app, url)
+}
+
+#[tauri::command]
+pub fn close_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+    close_tab_impl(&app, &tab_id)
+}
+
+#[tauri::command]
+pub fn switch_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
+    switch_tab_impl(&app, &tab_id)
+}
+
+#[tauri::command]
+pub fn navigate_tab(app: AppHandle, tab_id: String, input: String) -> Result<(), String> {
+    navigate_tab_impl(&app, &tab_id, &input)
+}
+
+#[tauri::command]
+pub fn tab_go_back(app: AppHandle, tab_id: String) -> Result<(), String> {
+    let Some((label, is_internal)) = active_webview_label(&app, &tab_id) else {
+        return Ok(());
+    };
+    if !is_internal {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.eval("window.history.back()");
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_go_forward(app: AppHandle, tab_id: String) -> Result<(), String> {
+    let Some((label, is_internal)) = active_webview_label(&app, &tab_id) else {
+        return Ok(());
+    };
+    if !is_internal {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.eval("window.history.forward()");
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_reload(app: AppHandle, tab_id: String) -> Result<(), String> {
+    let Some((label, is_internal)) = active_webview_label(&app, &tab_id) else {
+        return Ok(());
+    };
+    if !is_internal {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.eval("window.location.reload()");
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_go_home(app: AppHandle, tab_id: String) -> Result<(), String> {
+    let homepage = {
+        let state = app.state::<AppState>();
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.settings.homepage.clone()
+    };
+    let target = if homepage.trim().is_empty() {
+        NEWTAB_URL.to_string()
+    } else {
+        homepage
+    };
+    navigate_tab_impl(&app, &tab_id, &target)
+}
+
+#[tauri::command]
+pub fn sync_content_bounds(app: AppHandle, bounds: ContentBounds) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.content_bounds = bounds;
+    }
+    sync_webview_visibility(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_overlay_open(app: AppHandle, open: bool) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.overlay_open = open;
+    }
+    sync_webview_visibility(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_bookmark(app: AppHandle, title: String, url: String) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let resolved = resolve_omnibox_input(&url, &guard.store.settings.search_engine);
+        if resolved != NEWTAB_URL && !guard.store.bookmarks.iter().any(|b| b.url == resolved) {
+            guard.store.bookmarks.insert(
+                0,
+                Bookmark {
+                    id: format!("bm-{}", Uuid::new_v4().simple()),
+                    title: if title.trim().is_empty() {
+                        resolved.clone()
+                    } else {
+                        title.trim().to_string()
+                    },
+                    url: resolved,
+                    created_at: now_millis(),
+                },
+            );
+        }
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn remove_bookmark(app: AppHandle, id: String) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.bookmarks.retain(|b| b.id != id);
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn delete_history_entry(app: AppHandle, id: String) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.history.retain(|h| h.id != id);
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.history.clear();
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn save_pinned_site(
+    app: AppHandle,
+    title: String,
+    url: String,
+    accent: String,
+) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let resolved = resolve_omnibox_input(&url, &guard.store.settings.search_engine);
+        if resolved != NEWTAB_URL {
+            guard.store.pinned_sites.push(PinnedSite {
+                id: format!("pin-{}", Uuid::new_v4().simple()),
+                title: title.trim().to_string(),
+                url: resolved,
+                accent,
+            });
+        }
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn remove_pinned_site(app: AppHandle, id: String) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.pinned_sites.retain(|p| p.id != id);
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn update_settings(app: AppHandle, settings: BrowserSettings) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.settings = settings;
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    emit_tabs_changed(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn clear_downloads(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut guard = state
+        .inner
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?;
+    guard.downloads.clear();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn win_minimize(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.minimize();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn win_toggle_maximize(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_window("main") {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+        } else {
+            let _ = window.maximize();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn win_close(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.close();
+    }
+    Ok(())
+}

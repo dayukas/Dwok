@@ -1,0 +1,93 @@
+mod adblock;
+mod commands;
+mod models;
+mod state;
+mod storage;
+mod tabs;
+mod url_utils;
+
+use tauri::webview::WebviewBuilder;
+use tauri::window::WindowBuilder;
+use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
+
+use crate::models::NEWTAB_URL;
+use crate::state::AppState;
+use crate::storage::load_store;
+use crate::tabs::{create_tab_impl, handle_window_resized};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            let store = load_store(app.handle());
+            app.manage(AppState::new(store));
+
+            let initial_width = 1280.0;
+            let initial_height = 800.0;
+
+            let window = WindowBuilder::new(app, "main")
+                .title("Diynosk")
+                .inner_size(initial_width, initial_height)
+                .min_inner_size(900.0, 600.0)
+                .decorations(false)
+                .resizable(true)
+                .center()
+                .build()?;
+
+            // Trusted shell webview fills the entire main window and owns all IPC capabilities.
+            let shell_builder =
+                WebviewBuilder::new("shell", WebviewUrl::App("index.html".into()));
+            window.add_child(
+                shell_builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(initial_width, initial_height),
+            )?;
+
+            let app_for_resize = app.handle().clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::Resized(size) = event {
+                    let _ = handle_window_resized(&app_for_resize, *size);
+                }
+            });
+
+            // Open the initial New Tab cleanly inside the shell.
+            let _ = create_tab_impl(app.handle(), Some(NEWTAB_URL.to_string()));
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_bootstrap_state,
+            commands::create_tab,
+            commands::close_tab,
+            commands::switch_tab,
+            commands::navigate_tab,
+            commands::tab_go_back,
+            commands::tab_go_forward,
+            commands::tab_reload,
+            commands::tab_go_home,
+            commands::sync_content_bounds,
+            commands::set_overlay_open,
+            commands::add_bookmark,
+            commands::remove_bookmark,
+            commands::delete_history_entry,
+            commands::clear_history,
+            commands::save_pinned_site,
+            commands::remove_pinned_site,
+            commands::update_settings,
+            commands::clear_downloads,
+            commands::win_minimize,
+            commands::win_toggle_maximize,
+            commands::win_close,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Diynosk browser");
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Grants Tauri IPC capabilities exclusively to the trusted Diynosk shell webview. External website tab webviews receive zero privileges.",
+  "windows": ["main"],
+  "webviews": ["shell"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

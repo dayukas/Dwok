@@ -1,0 +1,517 @@
+use tauri::webview::{DownloadEvent, PageLoadEvent, WebviewBuilder};
+use tauri::{
+    AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, PhysicalSize,
+    WebviewUrl,
+};
+use url::Url;
+use uuid::Uuid;
+
+use crate::adblock::blocked_domain_for_url;
+use crate::models::{
+    BlockedEvent, ContentBounds, DownloadItem, HistoryEntry, TabMeta, TabsChangedEvent, NEWTAB_URL,
+};
+use crate::state::{now_millis, AppState};
+use crate::storage::save_store;
+use crate::url_utils::{favicon_url_for, is_safe_web_url, resolve_omnibox_input};
+
+const MAX_HISTORY_ENTRIES: usize = 500;
+const SHELL_LABEL: &str = "shell";
+const MAIN_WINDOW_LABEL: &str = "main";
+
+pub fn emit_tabs_changed(app: &AppHandle) {
+    let payload = {
+        let state = app.state::<AppState>();
+        let Ok(guard) = state.inner.lock() else {
+            return;
+        };
+        TabsChangedEvent {
+            tabs: guard.tabs.clone(),
+            active_tab_id: guard.active_tab_id.clone(),
+        }
+    };
+    let _ = app.emit_to(
+        EventTarget::webview(SHELL_LABEL),
+        "diynosk://tabs-changed",
+        payload,
+    );
+}
+
+fn emit_downloads_changed(app: &AppHandle) {
+    let downloads = {
+        let state = app.state::<AppState>();
+        let Ok(guard) = state.inner.lock() else {
+            return;
+        };
+        guard.downloads.clone()
+    };
+    let _ = app.emit_to(
+        EventTarget::webview(SHELL_LABEL),
+        "diynosk://downloads-changed",
+        downloads,
+    );
+}
+
+fn push_history_entry(app: &AppHandle, title: String, url: String) {
+    if url == NEWTAB_URL || url.starts_with("about:") {
+        return;
+    }
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        // Avoid duplicating identical consecutive visits
+        if let Some(first) = guard.store.history.first_mut() {
+            if first.url == url {
+                if !title.is_empty() && title != url {
+                    first.title = title;
+                }
+                first.visited_at = now_millis();
+                return;
+            }
+        }
+        guard.store.history.insert(
+            0,
+            HistoryEntry {
+                id: format!("hist-{}", Uuid::new_v4().simple()),
+                title: if title.is_empty() { url.clone() } else { title },
+                url,
+                visited_at: now_millis(),
+            },
+        );
+        if guard.store.history.len() > MAX_HISTORY_ENTRIES {
+            guard.store.history.truncate(MAX_HISTORY_ENTRIES);
+        }
+        guard.store.clone()
+    };
+    let _ = save_store(app, &snapshot);
+}
+
+/// Ensures the active external tab webview matches `content_bounds` and visibility state.
+/// All MutexGuards are dropped before calling any Webview2 geometry APIs.
+pub fn sync_webview_visibility(app: &AppHandle) {
+    let (tabs, active_id, bounds, overlay_open) = {
+        let state = app.state::<AppState>();
+        let Ok(guard) = state.inner.lock() else {
+            return;
+        };
+        (
+            guard.tabs.clone(),
+            guard.active_tab_id.clone(),
+            guard.content_bounds,
+            guard.overlay_open,
+        )
+    };
+
+    for tab in tabs {
+        if tab.is_internal {
+            continue;
+        }
+        if let Some(webview) = app.get_webview(&tab.webview_label) {
+            let should_show = !overlay_open && active_id.as_deref() == Some(tab.id.as_str());
+            if should_show && bounds.width > 10.0 && bounds.height > 10.0 {
+                let _ = webview.set_position(LogicalPosition::new(bounds.x, bounds.y));
+                let _ = webview.set_size(LogicalSize::new(bounds.width, bounds.height));
+                let _ = webview.show();
+            } else {
+                let _ = webview.hide();
+            }
+        }
+    }
+}
+
+pub fn handle_window_resized(app: &AppHandle, physical_size: PhysicalSize<u32>) -> Result<(), String> {
+    let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let logical = physical_size.to_logical::<f64>(scale);
+
+    if let Some(shell) = app.get_webview(SHELL_LABEL) {
+        let _ = shell.set_position(LogicalPosition::new(0.0, 0.0));
+        let _ = shell.set_size(LogicalSize::new(logical.width, logical.height));
+    }
+
+    // Clamp cached bounds cleanly until the shell reports exact measured layout
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.inner.lock() {
+            let max_w = (logical.width - guard.content_bounds.x).max(0.0);
+            let max_h = (logical.height - guard.content_bounds.y).max(0.0);
+            guard.content_bounds.width = max_w;
+            guard.content_bounds.height = max_h;
+        }
+    }
+
+    sync_webview_visibility(app);
+    Ok(())
+}
+
+fn spawn_child_webview(
+    app: &AppHandle,
+    tab_id: &str,
+    webview_label: &str,
+    parsed_url: Url,
+    bounds: ContentBounds,
+) -> Result<(), String> {
+    let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
+        return Err("Main browser window is unavailable".to_string());
+    };
+
+    let nav_app = app.clone();
+    let nav_tab_id = tab_id.to_string();
+    let load_app = app.clone();
+    let load_tab_id = tab_id.to_string();
+    let title_app = app.clone();
+    let title_tab_id = tab_id.to_string();
+    let dl_app = app.clone();
+
+    let builder = WebviewBuilder::new(webview_label.to_string(), WebviewUrl::External(parsed_url))
+        .on_navigation(move |url| {
+            // Strict protocol safety: only allow http and https inside content tabs
+            if !is_safe_web_url(url) {
+                return false;
+            }
+
+            let (enabled, custom_rules) = {
+                let state = nav_app.state::<AppState>();
+                let Ok(guard) = state.inner.lock() else {
+                    return true;
+                };
+                (
+                    guard.store.settings.adblock_enabled,
+                    guard.store.settings.custom_blocked_domains.clone(),
+                )
+            };
+
+            if let Some(domain) = blocked_domain_for_url(url, enabled, &custom_rules) {
+                let (total_blocked, snapshot) = {
+                    let state = nav_app.state::<AppState>();
+                    let Ok(mut guard) = state.inner.lock() else {
+                        return false;
+                    };
+                    guard.store.total_blocked += 1;
+                    if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == nav_tab_id) {
+                        tab.blocked_count += 1;
+                    }
+                    (guard.store.total_blocked, guard.store.clone())
+                };
+                let _ = save_store(&nav_app, &snapshot);
+                let _ = nav_app.emit_to(
+                    EventTarget::webview(SHELL_LABEL),
+                    "diynosk://blocked",
+                    BlockedEvent {
+                        tab_id: nav_tab_id.clone(),
+                        domain,
+                        total_blocked,
+                    },
+                );
+                emit_tabs_changed(&nav_app);
+                return false;
+            }
+
+            true
+        })
+        .on_document_title_changed(move |_webview, title| {
+            let clean = title.trim().to_string();
+            if clean.is_empty() {
+                return;
+            }
+            let updated_url = {
+                let state = title_app.state::<AppState>();
+                let Ok(mut guard) = state.inner.lock() else {
+                    return;
+                };
+                let mut found_url = None;
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == title_tab_id) {
+                    tab.title = clean.clone();
+                    found_url = Some(tab.url.clone());
+                }
+                found_url
+            };
+            if let Some(url) = updated_url {
+                push_history_entry(&title_app, clean, url);
+            }
+            emit_tabs_changed(&title_app);
+        })
+        .on_page_load(move |_webview, payload| {
+            let url = payload.url().clone();
+            let is_loading = matches!(payload.event(), PageLoadEvent::Started);
+            let url_str = url.to_string();
+            let favicon = favicon_url_for(&url);
+
+            let tab_title = {
+                let state = load_app.state::<AppState>();
+                let Ok(mut guard) = state.inner.lock() else {
+                    return;
+                };
+                let mut out_title = String::new();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == load_tab_id) {
+                    tab.url = url_str.clone();
+                    tab.favicon = favicon;
+                    tab.is_loading = is_loading;
+                    tab.is_internal = false;
+                    if tab.title.is_empty() || tab.title == "New Tab" {
+                        tab.title = url.host_str().unwrap_or("Loading").to_string();
+                    }
+                    out_title = tab.title.clone();
+                }
+                out_title
+            };
+
+            if !is_loading {
+                push_history_entry(&load_app, tab_title, url_str);
+            }
+            emit_tabs_changed(&load_app);
+        })
+        .on_download(move |_webview, event| {
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    let file_name = destination
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("download")
+                        .to_string();
+                    let path_str = destination.to_string_lossy().to_string();
+                    {
+                        let state = dl_app.state::<AppState>();
+                        if let Ok(mut guard) = state.inner.lock() {
+                            guard.downloads.insert(
+                                0,
+                                DownloadItem {
+                                    id: format!("dl-{}", Uuid::new_v4().simple()),
+                                    file_name,
+                                    url: url.to_string(),
+                                    path: Some(path_str),
+                                    status: "downloading".to_string(),
+                                    started_at: now_millis(),
+                                },
+                            );
+                        }
+                    }
+                    emit_downloads_changed(&dl_app);
+                }
+                DownloadEvent::Finished { url, path, success } => {
+                    {
+                        let state = dl_app.state::<AppState>();
+                        if let Ok(mut guard) = state.inner.lock() {
+                            if let Some(item) =
+                                guard.downloads.iter_mut().find(|d| d.url == url.as_str())
+                            {
+                                item.status = if success {
+                                    "completed".to_string()
+                                } else {
+                                    "failed".to_string()
+                                };
+                                if let Some(final_path) = path {
+                                    item.path = Some(final_path.to_string_lossy().to_string());
+                                }
+                            }
+                        }
+                    }
+                    emit_downloads_changed(&dl_app);
+                }
+                _ => {}
+            }
+            true
+        });
+
+    window
+        .add_child(
+            builder,
+            LogicalPosition::new(bounds.x, bounds.y),
+            LogicalSize::new(bounds.width.max(320.0), bounds.height.max(200.0)),
+        )
+        .map_err(|e| format!("Failed to create tab webview: {e}"))?;
+
+    Ok(())
+}
+
+pub fn create_tab_impl(app: &AppHandle, raw_url: Option<String>) -> Result<TabMeta, String> {
+    let (search_engine, bounds) = {
+        let state = app.state::<AppState>();
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        (
+            guard.store.settings.search_engine.clone(),
+            guard.content_bounds,
+        )
+    };
+
+    let resolved = resolve_omnibox_input(raw_url.as_deref().unwrap_or(NEWTAB_URL), &search_engine);
+    let is_internal = resolved == NEWTAB_URL;
+    let id = Uuid::new_v4().simple().to_string();
+    let webview_label = format!("tab-{}", &id[..12]);
+
+    let title = if is_internal {
+        "New Tab".to_string()
+    } else {
+        Url::parse(&resolved)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_else(|| "Loading...".to_string())
+    };
+
+    let favicon = if is_internal {
+        None
+    } else {
+        Url::parse(&resolved).ok().and_then(|u| favicon_url_for(&u))
+    };
+
+    let tab = TabMeta {
+        id: id.clone(),
+        webview_label: webview_label.clone(),
+        title,
+        url: resolved.clone(),
+        favicon,
+        is_loading: !is_internal,
+        is_internal,
+        blocked_count: 0,
+    };
+
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.tabs.push(tab.clone());
+        guard.active_tab_id = Some(id.clone());
+    }
+
+    if !is_internal {
+        let parsed = Url::parse(&resolved).map_err(|e| format!("Invalid URL: {e}"))?;
+        spawn_child_webview(app, &id, &webview_label, parsed, bounds)?;
+    }
+
+    sync_webview_visibility(app);
+    emit_tabs_changed(app);
+    Ok(tab)
+}
+
+pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Result<(), String> {
+    let (search_engine, bounds, existing_label, was_internal) = {
+        let state = app.state::<AppState>();
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let Some(tab) = guard.tabs.iter().find(|t| t.id == tab_id) else {
+            return Err("Tab not found".to_string());
+        };
+        (
+            guard.store.settings.search_engine.clone(),
+            guard.content_bounds,
+            tab.webview_label.clone(),
+            tab.is_internal,
+        )
+    };
+
+    let resolved = resolve_omnibox_input(raw_input, &search_engine);
+    let target_internal = resolved == NEWTAB_URL;
+
+    if target_internal {
+        {
+            let state = app.state::<AppState>();
+            if let Ok(mut guard) = state.inner.lock() {
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.url = NEWTAB_URL.to_string();
+                    tab.title = "New Tab".to_string();
+                    tab.favicon = None;
+                    tab.is_loading = false;
+                    tab.is_internal = true;
+                }
+            }
+        }
+        if let Some(wv) = app.get_webview(&existing_label) {
+            let _ = wv.hide();
+        }
+        sync_webview_visibility(app);
+        emit_tabs_changed(app);
+        return Ok(());
+    }
+
+    let parsed = Url::parse(&resolved).map_err(|e| format!("Invalid URL: {e}"))?;
+    let host_title = parsed.host_str().unwrap_or("Loading").to_string();
+    let favicon = favicon_url_for(&parsed);
+
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.inner.lock() {
+            if let Some(tab) = guard.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.url = resolved.clone();
+                tab.title = host_title;
+                tab.favicon = favicon;
+                tab.is_loading = true;
+                tab.is_internal = false;
+            }
+        }
+    }
+
+    if was_internal || app.get_webview(&existing_label).is_none() {
+        spawn_child_webview(app, tab_id, &existing_label, parsed, bounds)?;
+    } else if let Some(wv) = app.get_webview(&existing_label) {
+        wv.navigate(parsed)
+            .map_err(|e| format!("Navigation failed: {e}"))?;
+    }
+
+    sync_webview_visibility(app);
+    emit_tabs_changed(app);
+    Ok(())
+}
+
+pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+    let (removed_label, need_fallback) = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let Some(pos) = guard.tabs.iter().position(|t| t.id == tab_id) else {
+            return Ok(());
+        };
+        let removed = guard.tabs.remove(pos);
+
+        if guard.active_tab_id.as_deref() == Some(tab_id) {
+            if guard.tabs.is_empty() {
+                guard.active_tab_id = None;
+            } else {
+                let next_idx = pos.min(guard.tabs.len() - 1);
+                guard.active_tab_id = Some(guard.tabs[next_idx].id.clone());
+            }
+        }
+        (removed.webview_label, guard.tabs.is_empty())
+    };
+
+    if let Some(wv) = app.get_webview(&removed_label) {
+        let _ = wv.close();
+    }
+
+    if need_fallback {
+        let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()));
+        return Ok(());
+    }
+
+    sync_webview_visibility(app);
+    emit_tabs_changed(app);
+    Ok(())
+}
+
+pub fn switch_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if !guard.tabs.iter().any(|t| t.id == tab_id) {
+            return Err("Tab not found".to_string());
+        }
+        guard.active_tab_id = Some(tab_id.to_string());
+    }
+    sync_webview_visibility(app);
+    emit_tabs_changed(app);
+    Ok(())
+}
