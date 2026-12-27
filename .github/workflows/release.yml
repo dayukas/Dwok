@@ -67,10 +67,14 @@ jobs:
           }
 
       - name: Stamp version into package.json, Cargo.toml, and tauri.conf.json
+        shell: bash
         run: |
-          node -e "
+          node << 'EOF'
             const fs = require('fs');
             const ver = process.env.APP_VERSION;
+            if (!ver) {
+              throw new Error('APP_VERSION environment variable is required');
+            }
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
             pkg.version = ver;
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n', 'utf8');
@@ -80,9 +84,9 @@ jobs:
             fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(conf, null, 2) + '\n', 'utf8');
 
             const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-            const updatedCargo = cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + ver + '\"');
+            const updatedCargo = cargo.replace(/^version\s*=\s*"[^"]+"/m, 'version = "' + ver + '"');
             fs.writeFileSync('src-tauri/Cargo.toml', updatedCargo, 'utf8');
-          "
+          EOF
 
       - name: Verify TypeScript & frontend build
         run: |
