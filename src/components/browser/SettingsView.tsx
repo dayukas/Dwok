@@ -10,6 +10,7 @@ import {
   FolderPlus,
   Gauge,
   Info,
+  Keyboard,
   KeyRound,
   Lock,
   Mail,
@@ -51,6 +52,7 @@ import { DwokLogo } from './DiynoskLogo';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PasswordVaultSection } from './PasswordVaultSection';
 import { SelectMenu } from './SelectMenu';
+import { ShortcutsSettingsSection } from './ShortcutsSettingsSection';
 import { GmailInboxSnapshot } from '../../lib/googleAuth';
 import {
   VaultEntryInput,
@@ -101,6 +103,7 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<BrowserSettings>) => void;
   onUpdateSitePermission: (rule: SitePermissionRule) => void;
   onRemoveSitePermission: (origin: string) => void;
+  sessionPermissions?: Record<string, Partial<Record<keyof Omit<SitePermissionRule, 'origin'>, PermissionDecision>>>;
   onAddBookmark: (data: { title: string; url: string; folder?: string }) => void;
   onUpdateBookmark: (id: string, title: string, url: string, folder?: string) => void;
   onRemoveBookmark: (id: string) => void;
@@ -222,6 +225,13 @@ const NAV_ITEMS: Array<{
     keywords: 'font size zoom language spell check reduce motion animation',
   },
   {
+    id: 'shortcuts',
+    label: 'Keyboard Shortcuts',
+    icon: Keyboard,
+    group: 'secondary',
+    keywords: 'hotkey keybind rebind shortcut ctrl alt shift customize reset',
+  },
+  {
     id: 'about',
     label: 'About & Reset',
     icon: Info,
@@ -270,6 +280,7 @@ const SETTING_SEARCH_INDEX: Array<{
   { id: 's-font', label: 'Font size & default page zoom', section: 'accessibility', sectionLabel: 'Accessibility & Language', keywords: 'scale text large small' },
   { id: 's-motion', label: 'Reduce animations', section: 'accessibility', sectionLabel: 'Accessibility & Language', keywords: 'accessibility motion comfort' },
   { id: 's-lang', label: 'Preferred language & spell check', section: 'accessibility', sectionLabel: 'Accessibility & Language', keywords: 'english french german spanish japanese arabic' },
+  { id: 's-shortcuts', label: 'Customize keyboard shortcuts', section: 'shortcuts', sectionLabel: 'Keyboard Shortcuts', keywords: 'hotkey keybind rebind ctrl alt shift' },
   { id: 's-about', label: 'Version, updates & keyboard shortcuts', section: 'about', sectionLabel: 'About & Reset', keywords: 'storage usage reset defaults' },
 ];
 
@@ -368,6 +379,7 @@ export function SettingsView({
   onUpdateSettings,
   onUpdateSitePermission,
   onRemoveSitePermission,
+  sessionPermissions = {},
   onAddBookmark,
   onUpdateBookmark,
   onRemoveBookmark,
@@ -1156,6 +1168,27 @@ export function SettingsView({
                     />
                   </SettingRow>
 
+                  <SettingRow
+                    label="Auto-reject & hide cookie banners"
+                    description="Lightweight CSS hiding plus safe click-to-reject for common GDPR pop-ups (never clicks Accept)."
+                  >
+                    <ToggleSwitch
+                      checked={settings.cookieBannerAutoReject !== false}
+                      label="Auto-reject and hide cookie banners"
+                      accentColor={settings.accentColor}
+                      onChange={(enabled) => {
+                        const currentLists = settings.enabledFilterLists ?? [...ALL_FILTER_LIST_IDS];
+                        const nextLists = enabled
+                          ? Array.from(new Set([...currentLists, 'annoyances-cookies' as const]))
+                          : currentLists.filter((id) => id !== 'annoyances-cookies');
+                        onUpdateSettings({
+                          cookieBannerAutoReject: enabled,
+                          enabledFilterLists: nextLists,
+                        });
+                      }}
+                    />
+                  </SettingRow>
+
                   <SettingRow label="Block scripts (JavaScript)" description="Highest protection; may break interactive sites.">
                     <ToggleSwitch
                       checked={settings.blockScripts}
@@ -1550,7 +1583,7 @@ export function SettingsView({
                         </div>
 
                         <span className="text-[11px] text-[var(--diynosk-muted)]">
-                          WebView2 extracts CRX3 headers on Windows
+                          WebView2 has limited CRX3 / extension API support
                         </span>
                       </div>
 
@@ -1704,8 +1737,11 @@ export function SettingsView({
                       )}
                     </div>
 
-                    <div className="py-3 text-[11px] leading-relaxed text-[var(--diynosk-muted)]">
-                      Windows builds enable WebView2 extensions via <code className="font-mono">AreBrowserExtensionsEnabled</code> (Runtime 1.0.2210.55+).
+                    <div className="space-y-1 py-3 text-[11px] leading-relaxed text-[var(--diynosk-muted)]">
+                      <p>
+                        <strong className="font-medium text-[var(--diynosk-text)]">WebView2 note:</strong>{' '}
+                        Full Chrome Web Store compatibility (service workers, <code className="font-mono">chrome.*</code> APIs, and automatic CRX3 installs) is not yet available in WebView2. Dwok validates manifest metadata locally and handles core ad, tracker, and cookie-banner blocking natively via Shields.
+                      </p>
                     </div>
                   </SettingsCard>
 
@@ -1863,8 +1899,10 @@ export function SettingsView({
                   </div>
 
                   {visibleExtensions.length === 0 && (
-                    <div className="rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] py-10 text-center text-xs text-[var(--diynosk-muted)]">
-                      No extensions match your search.
+                    <div className="rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-4 py-10 text-center text-xs text-[var(--diynosk-muted)]">
+                      {allExtensions.length === 0
+                        ? 'No extensions installed yet. Add one from the Chrome Web Store above or load an unpacked manifest.json.'
+                        : 'No extensions match your search.'}
                     </div>
                   )}
                 </>
@@ -2340,11 +2378,42 @@ export function SettingsView({
 
                 <SettingsCard
                   title={`Site Permissions (${store.sitePermissions.length})`}
-                  description="Default baseline denies Camera, Microphone, Location, and Notifications."
+                  description="Strict deny-by-default baseline for Camera, Microphone, Location, Notifications, Clipboard read, and Screen capture."
                 >
+                  {Object.keys(sessionPermissions).length > 0 && (
+                    <div className="space-y-2 border-b border-[var(--diynosk-border)] py-3 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--diynosk-muted)]">
+                        Active this session (clears when site closes)
+                      </div>
+                      {Object.entries(sessionPermissions).map(([origin, grants]) => (
+                        <div
+                          key={`session-${origin}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--diynosk-omnibox)] px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-mono font-medium">
+                              {getDisplayHost(origin)}
+                            </div>
+                            <div className="text-[11px] text-[var(--diynosk-muted)]">
+                              {Object.entries(grants)
+                                .map(([k, v]) => `${k}: ${v}`)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveSitePermission(origin)}
+                            className="text-[11px] text-[var(--diynosk-muted)] hover:text-[#F87171]"
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {store.sitePermissions.length === 0 ? (
                     <p className="py-4 text-xs text-[var(--diynosk-muted)]">
-                      No per-origin permissions granted yet.
+                      No persistent per-origin permissions saved yet.
                     </p>
                   ) : (
                     store.sitePermissions.map((rule) => (
@@ -2361,34 +2430,41 @@ export function SettingsView({
                             Reset origin
                           </button>
                         </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          {(['camera', 'microphone', 'location', 'notifications'] as const).map(
-                            (perm) => (
-                              <label key={perm} className="space-y-1">
-                                <span className="block text-[10px] capitalize text-[var(--diynosk-muted)]">
-                                  {perm}
-                                </span>
-                                <SelectMenu
-                                  compact
-                                  ariaLabel={`${perm} permission for ${getDisplayHost(rule.origin)}`}
-                                  value={rule[perm]}
-                                  className="w-full"
-                                  menuWidthClass="min-w-[116px]"
-                                  options={[
-                                    { value: 'deny', label: 'Deny' },
-                                    { value: 'ask', label: 'Ask' },
-                                    { value: 'allow', label: 'Allow' },
-                                  ]}
-                                  onChange={(next) =>
-                                    onUpdateSitePermission({
-                                      ...rule,
-                                      [perm]: next as PermissionDecision,
-                                    })
-                                  }
-                                />
-                              </label>
-                            )
-                          )}
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {(
+                            [
+                              ['camera', 'Camera'],
+                              ['microphone', 'Microphone'],
+                              ['location', 'Location'],
+                              ['notifications', 'Notifications'],
+                              ['clipboard', 'Clipboard read'],
+                              ['screen', 'Screen capture'],
+                            ] as const
+                          ).map(([perm, permLabel]) => (
+                            <label key={perm} className="space-y-1">
+                              <span className="block text-[10px] text-[var(--diynosk-muted)]">
+                                {permLabel}
+                              </span>
+                              <SelectMenu
+                                compact
+                                ariaLabel={`${permLabel} permission for ${getDisplayHost(rule.origin)}`}
+                                value={rule[perm] ?? 'deny'}
+                                className="w-full"
+                                menuWidthClass="min-w-[116px]"
+                                options={[
+                                  { value: 'deny', label: 'Deny' },
+                                  { value: 'ask', label: 'Ask' },
+                                  { value: 'allow', label: 'Allow' },
+                                ]}
+                                onChange={(next) =>
+                                  onUpdateSitePermission({
+                                    ...rule,
+                                    [perm]: next as PermissionDecision,
+                                  })
+                                }
+                              />
+                            </label>
+                          ))}
                         </div>
                       </div>
                     ))
@@ -2808,6 +2884,27 @@ export function SettingsView({
                       />
                     </SettingRow>
 
+                    <SettingRow
+                      label="Auto-sleep idle tabs after"
+                      description="Automatically hibernates non-pinned background tabs using WebView2 low memory mode."
+                    >
+                      <SelectMenu
+                        mono
+                        ariaLabel="Idle tab sleep timeout"
+                        value={String(settings.memorySaverIdleMinutes ?? 15)}
+                        menuWidthClass="min-w-[144px]"
+                        options={[
+                          { value: '5', label: '5 minutes' },
+                          { value: '15', label: '15 minutes' },
+                          { value: '30', label: '30 minutes' },
+                          { value: '60', label: '60 minutes' },
+                        ]}
+                        onChange={(next) =>
+                          onUpdateSettings({ memorySaverIdleMinutes: Number(next) })
+                        }
+                      />
+                    </SettingRow>
+
                     <div className="space-y-3 py-4">
                       <div>
                         <div className="text-xs font-medium text-[var(--diynosk-text)]">
@@ -3073,6 +3170,13 @@ export function SettingsView({
                   </SettingRow>
                 </SettingsCard>
               </>
+            )}
+
+            {section === 'shortcuts' && (
+              <ShortcutsSettingsSection
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+              />
             )}
 
             {section === 'about' && (

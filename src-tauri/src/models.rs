@@ -6,6 +6,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_deny() -> String {
+    "deny".to_string()
+}
+
 fn default_zoom() -> f64 {
     1.0
 }
@@ -38,6 +42,10 @@ fn default_tab_layout() -> String {
     "topbar".to_string()
 }
 
+fn default_space_id() -> String {
+    "personal".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabMeta {
@@ -57,6 +65,8 @@ pub struct TabMeta {
     pub is_private: bool,
     #[serde(default = "default_zoom")]
     pub zoom_level: f64,
+    #[serde(default = "default_space_id")]
+    pub space_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,10 +92,27 @@ pub struct BlockedRequestLog {
 #[serde(rename_all = "camelCase")]
 pub struct SitePermissionRule {
     pub origin: String,
+    #[serde(default = "default_deny")]
     pub camera: String,
+    #[serde(default = "default_deny")]
     pub microphone: String,
+    #[serde(default = "default_deny")]
     pub location: String,
+    #[serde(default = "default_deny")]
     pub notifications: String,
+    #[serde(default = "default_deny")]
+    pub clipboard: String,
+    #[serde(default = "default_deny")]
+    pub screen: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRequestEvent {
+    pub id: String,
+    pub tab_id: String,
+    pub origin: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +221,10 @@ pub struct BrowserSettings {
     pub active_profile: String,
     #[serde(default)]
     pub extension_developer_mode: bool,
+    #[serde(default = "default_space_id")]
+    pub active_space_id: String,
+    #[serde(default = "default_true")]
+    pub cookie_banner_auto_reject: bool,
 }
 
 impl Default for BrowserSettings {
@@ -212,6 +243,8 @@ impl Default for BrowserSettings {
             block_scripts: false,
             active_profile: default_profile(),
             extension_developer_mode: false,
+            active_space_id: default_space_id(),
+            cookie_banner_auto_reject: true,
         }
     }
 }

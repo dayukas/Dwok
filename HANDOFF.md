@@ -247,8 +247,69 @@
   - Clarified from user screenshot that the celestial star mark belongs to **Diynosk AI**. Replaced it with an **original browser emblem** for **Dwok** in the same Diynosk family finish: matte obsidian-plum squircle (`#120D10` → `#060406`), faint rose rim & cardinal tick bezel, sculpted blush-rose-to-crimson globe ring (`r=17.2`), exact SVG `<mask>` split around a **4-facet tilted navigation compass needle**, obsidian pivot ring, and luminous center core dot.
   - Adapts dynamically to custom theme accent colors and stays crisp from 16px titlebar size to launcher scale.
 
+## 19. Turn 22 Shell Dropdowns, Resizable Split View & NTP Customize
+- **Zero Native `<select>` Dropdowns Across Browser Shell (`src/components/browser/BrowserDrawer.tsx`):**
+  - Replaced all 7 remaining OS-native `<select>` controls inside `BrowserDrawer.tsx` (Search Engine, Startup, Profile Mode & Platform, Fingerprint Mode, Site Rule Mode, Proxy Mode) with theme-matched `SelectMenu`.
+- **Resizable Split View & Swap Panes (`src/components/browser/WebContentView.tsx`, `BrowserShell.tsx`):**
+  - Replaced the static 50/50 split grid with a smooth pointer-drag vertical divider (`25%`–`75%` clamped, keyboard `ArrowLeft`/`ArrowRight`/`Enter` accessible, double-click resets to `50/50`, live `%` badge while dragging, `lg:basis-[var(--split-basis)]` so stacked mobile panes stay balanced).
+  - Added an `ArrowLeftRight` **Swap panes** button in the Split View header wired to `onSwapSplit` in `BrowserShell.tsx`.
+- **New Tab Quick-Customize (`src/components/browser/NewTabPage.tsx`, `BrowserShell.tsx`):**
+  - Added an understated sticky bottom-right **Customize** button on non-private New Tab pages that opens **Settings → Appearance** (`Advanced Appearance Studio`) in one click.
+  - Preserved the compass-lens **Dwok** logo and existing `src/utils/*.test.ts` files per user direction.
+  - Replaced hand-drawn search engine SVGs in `NewTabPage.tsx` with real official favicons (`search.brave.com`, `duckduckgo.com`, `google.com`, `kagi.com`, `sz=64` with colored monogram offline fallback) and widened the menu to `min-w-[248px]` so every description fits on one crisp line.
 
+## 20. Turn 24 User-Only Extensions Cleanup
+- **Removed Pre-Installed Fake Extensions (`src/utils/extensions.ts`, `src/utils/browserState.ts`, `src/components/browser/BrowserShell.tsx`):**
+  - Emptied `BUILTIN_EXTENSIONS` (`[]`) and set `createDefaultStore().extensions` to `[]` so the Extensions surface is reserved strictly for real user-installed extensions (Chrome Web Store URL/ID, `.crx`/`.zip`, or unpacked `manifest.json`).
+  - Built-in browser capabilities (cookie blocking via `annoyances-cookies` filter list, Reader Mode, dark themes) remain natively in Shields, the toolbar, and Appearance settings instead of posing as extensions.
+  - Updated `loadPreviewStore` in `BrowserShell.tsx` to strip legacy persisted `source === 'builtin'` entries on startup while preserving any real user-installed extensions, and replaced remaining `?? BUILTIN_EXTENSIONS` fallbacks with `?? []`.
+- **Cleaner Empty States (`src/components/browser/ExtensionsPopover.tsx`, `src/components/browser/SettingsView.tsx`):**
+  - Updated `ExtensionsPopover.tsx` when empty to display a quiet `Puzzle` icon, `"No extensions installed"`, `"Install extensions from the Chrome Web Store or load an unpacked folder."`, and an **`Add extensions`** button that closes the popover and opens Settings → Extensions.
+  - Updated `SettingsView.tsx` Extensions grid empty state to distinguish `"No extensions installed yet..."` from `"No extensions match your search."`.
+- **Verification:** `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`) passed with zero errors.
 
+## 21. Dwok Modern Browser Upgrades (Spaces, Collapsible Sidebar, Peek, Web Panels, Auto-Sleep, Custom Shortcuts & GDPR Cookie Shield)
+- **Collapsible Vertical Tabs & Spaces (`src/components/browser/TabSidebar.tsx`, `src/components/browser/BrowserShell.tsx`, `src/types/browser.ts`, `src/utils/browserState.ts`, `src/lib/browserBridge.ts`):**
+  - Upgraded `TabSidebar` to a collapsible Arc/Zen-style sidebar (`w-[52px]` icon rail when collapsed, full Space switcher + tab list + panel row + utility footer when expanded).
+  - Added three default Spaces (`Personal`, `Work`, `Research`) with color dots; both `WindowChrome` and `TabSidebar` scope visible tabs, `Ctrl+1..9` jumping, cycling, and close-tab fallback to the active Space.
+  - Wired `desktopBridge.createTab(url, isPrivate, spaceId)` to pass the active Space into the Tauri backend.
+- **Per-Space Isolation on Windows WebView2 (`src-tauri/src/models.rs`, `src-tauri/src/tabs.rs`, `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`):**
+  - Added backwards-compatible `#[serde(default)]` `space_id` on `TabMeta` and `active_space_id` / `cookie_banner_auto_reject` on `BrowserSettings`.
+  - Added `sanitize_space_id` (`[a-z0-9-]`, max 32 chars, fallback `"personal"`) and updated `tabs_profile_dir` so `"personal"` preserves `tabs_profile` (existing user sessions) while other Spaces use separate `app_local_data_dir/spaces/<space_id>` WebView2 data directories for real cookie/storage isolation.
+- **Peek Link Preview Overlay (`src/components/browser/PeekOverlay.tsx`, `WebContentView.tsx`, `TabContextMenu.tsx`, `BrowserShell.tsx`):**
+  - Added a centered frosted `PeekOverlay` (`Open in tab`, `Split` in web preview, `Close`, backdrop dismiss, `Esc` shortcut) triggered via `Alt+Click` / `Eye` button in preview links or `"Peek preview"` in the tab context menu.
+  - Included `peekUrl !== null` in the HWND airspace `setOverlayOpen` guard so native WebView2 child tabs hide cleanly on Windows when Peek is open.
+- **Smart Tab Sleeping & Side Web Panels (`src/components/browser/BrowserShell.tsx`, `TabSidebar.tsx`, `WebPanelDrawer.tsx`, `SettingsView.tsx`):**
+  - Added automatic idle tab sleeping (configurable `5`, `15`, `30`, or `60` minutes under Settings → Performance), skipping active, split, pinned, internal, and excluded host tabs, plus a lightweight `X active · Y sleeping` status footer and one-click `Sleep idle` button in the sidebar. (On Windows WebView2, background tabs continue using `SetMemoryUsageTargetLevel(LOW)` without mixing `TrySuspend`/`Resume`.)
+  - Added slide-out `WebPanelDrawer` (`Ctrl+E`) with a local-only zero-network `Notes` scratchpad (`localStorage` key `dwok_panel_notes_v1`), pre-pinned `Vesper` and `Translate` links, and a custom `http://`/`https://` pin form.
+- **Customizable Keyboard Shortcuts (`src/utils/shortcuts.ts`, `src/components/browser/ShortcutsSettingsSection.tsx`, `SettingsView.tsx`, `BrowserShell.tsx`):**
+  - Added **Settings → Keyboard Shortcuts** with key-recording across 24 actions (`Tabs`, `Navigation`, `View`, `Tools`), live conflict warnings, per-action reset, and `Reset all`. Wired `findShortcutActionForEvent` in `BrowserShell` (skipped while editing bindings) and forwarded `Ctrl+E` (`toggle-panel`) in `src-tauri/src/win_webview2.rs`.
+- **Built-in GDPR Cookie Banner Shield (`src-tauri/src/win_webview2.rs`, `src-tauri/src/tabs.rs`, `ShieldsPanel.tsx`, `SettingsView.tsx`):**
+  - Added `build_cookie_banner_init_script()` injected exclusively into external child webviews when `adblock_enabled && cookie_banner_auto_reject`. Applies lightweight cosmetic CSS hiding for common CMP containers plus a safe single-pass reject-only clicker (never clicks Accept, no heavy MutationObserver).
+  - Added `"Auto-reject & hide cookie banners"` toggle synced with `annoyances-cookies` in both `ShieldsPanel` and `SettingsView`.
+- **Honesty & Security Notes:**
+  - `src-tauri/src/vault.rs` (OS-keyring + AES-256-GCM password vault) and `src-tauri/capabilities/default.json` (zero-IPC external tabs) remain untouched.
+  - No fake Chrome Web Store runtime compatibility or cloud sync was added; Settings → Extensions and WebPanelDrawer honestly explain WebView2 limitations.
+  - No new npm or Cargo dependencies were added.
+- **Verification Status:**
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`) verified green in the Linux preview environment.
+  - Because `rustc`/`cargo` are not installed in this Linux container, run `cargo check` / `cargo test --lib` and full Tauri build verification on Windows CI (`windows-latest`).
 
-
-
+## 22. Strict Site Permissions & Windows v0.1.0 Release Setup
+- **Strict Deny-by-Default Site Permissions Popup (`src/components/browser/SitePermissionPrompt.tsx`, `BrowserShell.tsx`, `OmniboxPopovers.tsx`, `SettingsView.tsx`, `src/types/browser.ts`, `src/utils/browserState.ts`, `src/lib/browserBridge.ts`):**
+  - Expanded `SitePermissionRule` and `resolveSitePermission` to enforce strict deny-by-default across all 6 sensitive capabilities: **Camera**, **Microphone**, **Location**, **Notifications**, **Clipboard read**, and **Screen / Media capture**.
+  - Added obsidian-dark `SitePermissionPrompt` anchored beneath the address bar with domain + permission icon/label, **`Block`** and **`Allow`** actions, **`Remember my decision`** selector (`Until I close this site` / `Always` / `Ask every time`), **`Esc`** / close dismissal (defaults to deny), and a quick **`Site Permissions`** link to Settings → Privacy & Security.
+  - Tracks session-only grants (`sessionPermissions`) in memory only and automatically revokes them when the last open tab for that origin closes; `SettingsView` lists active session grants separately with one-click **`Revoke`** alongside persisted origin rules.
+  - Includes a **`Preview permission prompt…`** trigger in the Site Info popover when running in the browser preview shell so the prompt can be tested without WebView2.
+- **Native Windows WebView2 Interception (`src-tauri/src/win_webview2.rs`, `models.rs`, `state.rs`, `tabs.rs`, `commands.rs`, `lib.rs`):**
+  - Hooked `ICoreWebView2::add_PermissionRequested` in `attach_tab_webview2_hooks`: checks in-memory `session_permissions` first, then `store.site_permissions`, allows strictly when resolved to `"allow"`, and fails closed (`COREWEBVIEW2_PERMISSION_STATE_DENY` + `SetHandled(true)`) otherwise while emitting `diynosk://permission-requested` to the trusted `shell` webview whenever approval is needed.
+  - Added `resolve_permission_request` and `remove_site_permission` Tauri commands, cleared `session_permissions` on last-tab-close (`close_tab_impl`) and `clear_browsing_data`, and kept `src-tauri/capabilities/default.json` locked strictly to `webviews: ["shell"]` (zero IPC on `tab-*` webviews) and `src-tauri/src/vault.rs` untouched.
+- **Missing Windows Tauri v2 Release Assets & Branding (`src-tauri/build.rs`, `src-tauri/icons/*`, `src-tauri/tauri.conf.json`, `.github/workflows/release.yml`, `src-tauri/src/lib.rs`, `src-tauri/src/tabs.rs`, `src-tauri/src/win_webview2.rs`):**
+  - Added `src-tauri/build.rs` (`tauri_build::build()`).
+  - Generated 4x-supersampled Dwok compass-lens icons from `public/favicon.svg`: multi-size `src-tauri/icons/icon.ico` (`16`–`256` px), `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, and `tray-icon.png`.
+  - Updated `src-tauri/tauri.conf.json` (`productName: "Dwok"`, `identifier: "com.dwok.browser"`, full `bundle.icon` array, updater endpoint `https://github.com/dayukas/Dwok/releases/latest/download/latest.json`, and embedded Ed25519 minisign `pubkey`), plus `Dwok` window title and CI release labels.
+  - Updated `.github/workflows/release.yml` to run `cargo check --all-targets` and `cargo test --lib -- --nocapture` before building signed NSIS/MSI/updater artifacts.
+- **Next Steps to Ship `v0.1.0`:**
+  1. In GitHub → **Settings → Secrets and variables → Actions**, add **`TAURI_SIGNING_PRIVATE_KEY`** (provided separately in chat; leave **`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`** empty or omit).
+  2. Push changes to `main` and trigger **Build & Release Windows** manually (`workflow_dispatch`) with `publish_release: false` first to confirm `cargo check`, `cargo test --lib`, NSIS/MSI bundling, and updater signing succeed on `windows-latest`.
+  3. Run a smoke test of the downloaded artifact on Windows, then re-run (or tag `v0.1.0`) with `publish_release: true` to publish the signed GitHub Release and `latest.json`.

@@ -1,6 +1,7 @@
 import {
   Bookmark,
   BrowserProfile,
+  BrowserSpace,
   BrowserStore,
   ClearTimeRange,
   CommandAction,
@@ -14,9 +15,9 @@ import {
   SiteRule,
   TabGroupColor,
   TabMeta,
+  WebPanelItem,
 } from '../types/browser';
 import { ALL_FILTER_LIST_IDS, matchesDomain } from './adblock';
-import { BUILTIN_EXTENSIONS } from './extensions';
 import {
   BUILTIN_SEARCH_BANGS,
   getDisplayHost,
@@ -29,6 +30,42 @@ export const APP_VERSION = '0.1.0';
 export const WEB_PREVIEW_STORAGE_KEY = 'diynosk_browser_preview_store_v2';
 export const WEB_PREVIEW_SESSION_KEY = 'diynosk_browser_preview_session_v1';
 export const LEGACY_SEED_CLEAN_KEY = 'diynosk_clean_seed_v1';
+export const WEB_PREVIEW_NOTES_KEY = 'dwok_panel_notes_v1';
+
+export const DEFAULT_SPACES: BrowserSpace[] = [
+  {
+    id: 'personal',
+    name: 'Personal',
+    color: '#C81E45',
+    description: 'Default everyday browsing storage',
+  },
+  {
+    id: 'work',
+    name: 'Work',
+    color: '#3B82F6',
+    description: 'Isolated cookies & storage on Windows WebView2',
+  },
+  {
+    id: 'research',
+    name: 'Research',
+    color: '#10B981',
+    description: 'Separate session storage for reading & docs',
+  },
+];
+
+export const DEFAULT_WEB_PANELS: WebPanelItem[] = [
+  { id: 'panel-notes', title: 'Notes', url: 'diynosk://notes', kind: 'notes' },
+  { id: 'panel-vesper', title: 'Vesper', url: 'https://vesper.diynosk.app/', kind: 'url' },
+  { id: 'panel-translate', title: 'Translate', url: 'https://translate.google.com/', kind: 'url' },
+];
+
+export function sanitizeSpaceId(raw?: string | null): string {
+  const clean = (raw ?? 'personal')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  return clean || 'personal';
+}
 
 const LEGACY_SEED_BOOKMARK_IDS = new Set(['bm-rust', 'bm-tauri', 'bm-mdn', 'bm-github']);
 const LEGACY_SEED_READING_IDS = new Set(['rl-rust-docs']);
@@ -405,7 +442,17 @@ export function resolveSitePermission(
   origin: string
 ): SitePermissionRule {
   const existing = rules.find((r) => r.origin === origin);
-  if (existing) return existing;
+  if (existing) {
+    return {
+      origin: existing.origin,
+      camera: existing.camera ?? 'deny',
+      microphone: existing.microphone ?? 'deny',
+      location: existing.location ?? 'deny',
+      notifications: existing.notifications ?? 'deny',
+      clipboard: existing.clipboard ?? 'deny',
+      screen: existing.screen ?? 'deny',
+    };
+  }
   // Zero-trust baseline: deny by default until explicitly granted
   return {
     origin,
@@ -413,6 +460,8 @@ export function resolveSitePermission(
     microphone: 'deny',
     location: 'deny',
     notifications: 'deny',
+    clipboard: 'deny',
+    screen: 'deny',
   };
 }
 
@@ -448,6 +497,7 @@ export function getBrowserCommands(): CommandAction[] {
     { id: 'cmd-sleep-inactive', label: 'Sleep Inactive Tabs', group: 'Tabs' },
     { id: 'cmd-bookmark-all', label: 'Bookmark All Open Tabs', shortcut: 'Ctrl+Shift+D', group: 'Tabs' },
     { id: 'cmd-toggle-sidebar', label: 'Toggle Tab Sidebar', shortcut: 'Ctrl+B', group: 'View' },
+    { id: 'cmd-toggle-panel', label: 'Toggle Side Web Panel', shortcut: 'Ctrl+E', group: 'View' },
     { id: 'cmd-toggle-reader', label: 'Toggle Reader Mode', group: 'View' },
     { id: 'cmd-theme-light', label: 'Switch Theme: Chrome Light', group: 'View' },
     { id: 'cmd-theme-dark', label: 'Switch Theme: Dwok Crimson', group: 'View' },
@@ -539,10 +589,16 @@ export function createDefaultStore(): BrowserStore {
       globalPrivacyControl: true,
       passwordAutofillEnabled: true,
       vaultAutoLockMinutes: 10,
+      activeSpaceId: 'personal',
+      sidebarCollapsed: false,
+      memorySaverIdleMinutes: 15,
+      cookieBannerAutoReject: true,
+      webPanels: [...DEFAULT_WEB_PANELS],
+      customShortcuts: {},
     },
     totalBlocked: 0,
     sitePermissions: [],
-    extensions: BUILTIN_EXTENSIONS.map((ext) => ({ ...ext })),
+    extensions: [],
   };
 }
 

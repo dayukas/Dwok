@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Grants Tauri IPC strictly to the trusted Diynosk shell webview. External tab-* webviews receive zero permissions.",
+  "description": "Grants Tauri IPC strictly to the trusted Dwok shell webview. External tab-* webviews receive zero permissions.",
   "windows": ["main"],
   "webviews": ["shell"],
   "permissions": [

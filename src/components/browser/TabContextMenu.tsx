@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Copy,
+  Eye,
   FolderPlus,
   Moon,
   Pin,
@@ -38,6 +39,7 @@ interface TabContextMenuProps {
   onCloseOtherTabs: (tabId: string) => void;
   onCloseTabsToRight: (tabId: string) => void;
   onReopenClosed: () => void;
+  onPeekTab?: (url: string) => void;
 }
 
 const COLOR_KEYS = Object.keys(TAB_GROUP_COLORS) as TabGroupColor[];
@@ -60,6 +62,7 @@ export function TabContextMenu({
   onCloseOtherTabs,
   onCloseTabsToRight,
   onReopenClosed,
+  onPeekTab,
 }: TabContextMenuProps) {
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
@@ -156,6 +159,21 @@ export function TabContextMenu({
               <Moon className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
             )}
             {tab.isSleeping ? 'Wake tab' : 'Sleep tab (save RAM)'}
+          </button>
+        )}
+
+        {!tab.isInternal && onPeekTab && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onPeekTab(tab.url);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--diynosk-hover)]"
+          >
+            <Eye className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" />
+            Peek preview
           </button>
         )}
 

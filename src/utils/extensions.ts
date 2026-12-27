@@ -64,64 +64,12 @@ export const THEME_SWATCHES: ThemeSwatchMeta[] = [
   },
 ];
 
-export const BUILTIN_EXTENSIONS: BrowserExtensionItem[] = [
-  {
-    id: 'ext-dark-reader',
-    name: 'Dark Reader Lite',
-    version: '1.4.2',
-    description: 'Softens bright pages in Light theme preview and boosts reading contrast.',
-    manifestVersion: 3,
-    enabled: false,
-    pinned: true,
-    source: 'builtin',
-    permissions: ['activeTab', 'scripting'],
-    hostPermissions: ['<all_urls>'],
-    accent: '#C81E45',
-    effectKey: 'dark-reader',
-  },
-  {
-    id: 'ext-cookie-reject',
-    name: 'Cookie Auto-Reject',
-    version: '2.1.0',
-    description: 'Enables the Cookie & Annoyance filter list automatically inside Shields.',
-    manifestVersion: 3,
-    enabled: true,
-    pinned: true,
-    source: 'builtin',
-    permissions: ['declarativeNetRequest'],
-    hostPermissions: ['*://*/*'],
-    accent: '#10B981',
-    effectKey: 'cookie-reject',
-  },
-  {
-    id: 'ext-clean-reader',
-    name: 'Clean Reader Auto',
-    version: '1.2.0',
-    description: 'Highlights distraction-free reading actions and typography controls on articles.',
-    manifestVersion: 3,
-    enabled: false,
-    pinned: false,
-    source: 'builtin',
-    permissions: ['activeTab'],
-    hostPermissions: ['https://*/*'],
-    accent: '#3B82F6',
-    effectKey: 'clean-reader',
-  },
-  {
-    id: 'ext-json-view',
-    name: 'JSON Formatter',
-    version: '0.9.5',
-    description: 'Marks structured API responses and docs previews with clean monospace blocks.',
-    manifestVersion: 3,
-    enabled: true,
-    pinned: false,
-    source: 'builtin',
-    permissions: ['clipboardWrite'],
-    hostPermissions: ['https://*/*'],
-    accent: '#F59E0B',
-    effectKey: 'json-view',
-  },
-];
+/**
+ * Extensions start empty so only real user-installed extensions appear in the menu.
+ * Built-in browser capabilities (cookie blocking, Reader Mode, dark themes) live
+ * natively inside Shields, the toolbar, and Appearance settings.
+ */
+export const BUILTIN_EXTENSIONS: BrowserExtensionItem[] = [];
 
 const HIGH_RISK_PERMISSIONS = new Set([
   '<all_urls>',

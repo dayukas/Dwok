@@ -20,6 +20,7 @@ import {
   TabGroupColor,
   TabMeta,
   UpdateCheckState,
+  WebPanelItem,
 } from '../../types/browser';
 import {
   checkForAppUpdates,
@@ -53,12 +54,15 @@ import {
   countFindMatches,
   createDefaultStore,
   cycleTabId,
+  DEFAULT_SPACES,
+  DEFAULT_WEB_PANELS,
   filterCutoffForTimeRange,
   getPreviewPageContent,
   LEGACY_SEED_CLEAN_KEY,
   reorderBookmarks,
   reorderTabs,
   resolveSiteRule,
+  sanitizeSpaceId,
   sortTabsPinnedFirst,
   stepZoom,
   stripLegacySeedData,
@@ -82,7 +86,6 @@ import {
   WEB_PREVIEW_DOWNLOADS_KEY,
 } from '../../utils/downloads';
 import {
-  BUILTIN_EXTENSIONS,
   removeExtensionById,
   toggleExtensionById,
   toggleExtensionPinById,
@@ -108,6 +111,7 @@ import {
   resolveSearchBang,
   stripTrackingParams,
 } from '../../utils/url';
+import { findShortcutActionForEvent } from '../../utils/shortcuts';
 import { applyAppearanceToDocument } from '../../utils/themes';
 import { BookmarkBarMenuState } from './BookmarkEditorPopover';
 import { BrowserDrawer } from './BrowserDrawer';
@@ -116,11 +120,13 @@ import { DownloadsView } from './DownloadsView';
 import { FindInPageBar } from './FindInPageBar';
 import { ActivePopover, OmniboxBar, PopoverAnchor } from './OmniboxBar';
 import { OmniboxPopovers } from './OmniboxPopovers';
+import { PeekOverlay } from './PeekOverlay';
 import { SettingsView } from './SettingsView';
 import { TabContextMenu, TabContextMenuState } from './TabContextMenu';
 import { TabSearchModal } from './TabSearchModal';
 import { TabSidebar } from './TabSidebar';
 import { WebContentView } from './WebContentView';
+import { WebPanelDrawer } from './WebPanelDrawer';
 import { WindowChrome } from './WindowChrome';
 
 interface PreviewNavStack {
@@ -154,10 +160,9 @@ function loadPreviewStore(): BrowserStore {
       sitePermissions: Array.isArray(parsed.sitePermissions)
         ? parsed.sitePermissions
         : defaults.sitePermissions,
-      extensions:
-        Array.isArray(parsed.extensions) && parsed.extensions.length > 0
-          ? parsed.extensions
-          : BUILTIN_EXTENSIONS.map((ext) => ({ ...ext })),
+      extensions: Array.isArray(parsed.extensions)
+        ? parsed.extensions.filter((ext) => ext && ext.source !== 'builtin')
+        : [],
     };
 
     if (!window.localStorage.getItem(LEGACY_SEED_CLEAN_KEY)) {
@@ -173,7 +178,11 @@ function loadPreviewStore(): BrowserStore {
   }
 }
 
-function createPreviewTab(url: string = NEWTAB_URL, isPrivate = false): TabMeta {
+function createPreviewTab(
+  url: string = NEWTAB_URL,
+  isPrivate = false,
+  spaceId: string = 'personal'
+): TabMeta {
   const id = `tab-${Math.random().toString(36).slice(2, 10)}`;
   const isInternal = url === NEWTAB_URL;
   return {
@@ -191,6 +200,7 @@ function createPreviewTab(url: string = NEWTAB_URL, isPrivate = false): TabMeta 
     zoomLevel: 1,
     groupId: null,
     isSleeping: false,
+    spaceId: sanitizeSpaceId(spaceId),
   };
 }
 
@@ -295,6 +305,12 @@ export function BrowserShell() {
     fontSize: 16,
   });
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [activePanelId, setActivePanelId] = useState<string | null>(
+    () => DEFAULT_WEB_PANELS[0]?.id ?? null
+  );
+  const [peekUrl, setPeekUrl] = useState<string | null>(null);
+  const lastActiveAtRef = useRef<Record<string, number>>({});
   const [addressValue, setAddressValue] = useState('');
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
@@ -467,6 +483,7 @@ export function BrowserShell() {
       tabSearchOpen ||
       clearDataOpen ||
       findOpen ||
+      peekUrl !== null ||
       contextMenu !== null;
     desktopBridge.setOverlayOpen(overlayActive).catch(() => {});
   }, [
@@ -479,6 +496,7 @@ export function BrowserShell() {
     tabSearchOpen,
     clearDataOpen,
     findOpen,
+    peekUrl,
     contextMenu,
   ]);
 
@@ -489,12 +507,85 @@ export function BrowserShell() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const orderedTabs = useMemo(() => sortTabsPinnedFirst(tabs), [tabs]);
+  const activeSpaceId = sanitizeSpaceId(store.settings.activeSpaceId);
+  const spaces = DEFAULT_SPACES;
+  const webPanels = store.settings.webPanels ?? DEFAULT_WEB_PANELS;
+
+  const spaceTabs = useMemo(
+    () => tabs.filter((t) => sanitizeSpaceId(t.spaceId) === activeSpaceId),
+    [tabs, activeSpaceId]
+  );
+
+  const orderedTabs = useMemo(() => sortTabsPinnedFirst(spaceTabs), [spaceTabs]);
 
   const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null,
-    [tabs, activeTabId]
+    () =>
+      spaceTabs.find((t) => t.id === activeTabId) ??
+      spaceTabs[0] ??
+      tabs.find((t) => t.id === activeTabId) ??
+      tabs[0] ??
+      null,
+    [spaceTabs, tabs, activeTabId]
   );
+
+  // Track last-active timestamps so idle tab sleeping skips recently used tabs
+  useEffect(() => {
+    const now = Date.now();
+    if (activeTabId) {
+      lastActiveAtRef.current[activeTabId] = now;
+    }
+    for (const tab of tabs) {
+      if (lastActiveAtRef.current[tab.id] === undefined) {
+        lastActiveAtRef.current[tab.id] = now;
+      }
+    }
+  }, [activeTabId, tabs]);
+
+  // Smart automatic idle tab sleeping (web preview; desktop WebView2 lowers background memory target automatically)
+  useEffect(() => {
+    if (isDesktop || store.settings.memorySaverEnabled === false) return;
+    const idleMinutes = Math.max(1, store.settings.memorySaverIdleMinutes ?? 15);
+    const idleMs = idleMinutes * 60_000;
+    const keepHosts = (store.settings.memorySaverKeepActiveHosts ?? []).map((h) =>
+      h.toLowerCase()
+    );
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTabs((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          if (
+            t.id === activeTabId ||
+            t.id === splitTabId ||
+            t.isInternal ||
+            t.isPinned ||
+            t.isSleeping
+          ) {
+            return t;
+          }
+          const lastUsed = lastActiveAtRef.current[t.id] ?? now;
+          if (now - lastUsed < idleMs) return t;
+          const host = normalizeHost(t.url).toLowerCase();
+          if (keepHosts.some((k) => host === k || host.endsWith(`.${k}`))) {
+            return t;
+          }
+          changed = true;
+          return { ...t, isSleeping: true };
+        });
+        return changed ? next : prev;
+      });
+    }, 60_000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    activeTabId,
+    isDesktop,
+    splitTabId,
+    store.settings.memorySaverEnabled,
+    store.settings.memorySaverIdleMinutes,
+    store.settings.memorySaverKeepActiveHosts,
+  ]);
 
   const splitTab = useMemo(
     () => (splitTabId ? tabs.find((t) => t.id === splitTabId) ?? null : null),
@@ -563,18 +654,20 @@ export function BrowserShell() {
     : Boolean(previewStack && previewStack.index < previewStack.entries.length - 1);
 
   const handleNewTab = useCallback(
-    (isPrivate = false, targetUrl: string = NEWTAB_URL) => {
+    (isPrivate = false, targetUrl: string = NEWTAB_URL, spaceIdOverride?: string) => {
+      const targetSpace = sanitizeSpaceId(spaceIdOverride ?? activeSpaceId);
       if (isDesktop) {
-        desktopBridge.createTab(targetUrl, isPrivate).catch(() => {});
+        desktopBridge.createTab(targetUrl, isPrivate, targetSpace).catch(() => {});
         return;
       }
       const defaultZoom = clampZoom((store.settings.defaultZoomPercent ?? 100) / 100);
       const created = {
-        ...createPreviewTab(targetUrl, isPrivate),
+        ...createPreviewTab(targetUrl, isPrivate, targetSpace),
         zoomLevel: defaultZoom,
       };
       setTabs((prev) => [...prev, created]);
       setActiveTabId(created.id);
+      lastActiveAtRef.current[created.id] = Date.now();
       setNavStacks((prev) => ({
         ...prev,
         [created.id]: { entries: [targetUrl], index: 0 },
@@ -585,7 +678,7 @@ export function BrowserShell() {
         window.setTimeout(() => omniboxRef.current?.focus(), 0);
       }
     },
-    [isDesktop, store.settings.defaultZoomPercent]
+    [activeSpaceId, isDesktop, store.settings.defaultZoomPercent]
   );
 
   const handleNavigate = useCallback(
@@ -794,20 +887,26 @@ export function BrowserShell() {
           );
         }
         const next = prev.filter((t) => t.id !== tabId);
-        if (next.length === 0) {
-          const fallback = createPreviewTab(NEWTAB_URL);
+        const nextSpaceTabs = next.filter(
+          (t) => sanitizeSpaceId(t.spaceId) === activeSpaceId
+        );
+        if (nextSpaceTabs.length === 0) {
+          const fallback = createPreviewTab(NEWTAB_URL, false, activeSpaceId);
           setActiveTabId(fallback.id);
-          setNavStacks({ [fallback.id]: { entries: [NEWTAB_URL], index: 0 } });
-          return [fallback];
+          setNavStacks((stacks) => ({
+            ...stacks,
+            [fallback.id]: { entries: [NEWTAB_URL], index: 0 },
+          }));
+          return [...next, fallback];
         }
         if (tabId === activeTabId) {
-          const target = next[Math.min(idx, next.length - 1)];
+          const target = nextSpaceTabs[Math.min(idx, nextSpaceTabs.length - 1)];
           setActiveTabId(target.id);
         }
         return next;
       });
     },
-    [isDesktop, activeTabId, splitTabId]
+    [isDesktop, activeTabId, activeSpaceId, splitTabId]
   );
 
   const handleRestoreClosedTab = useCallback(
@@ -823,7 +922,7 @@ export function BrowserShell() {
       const safeIdx = Math.max(0, Math.min(index, recentlyClosed.length - 1));
       const target = recentlyClosed[safeIdx];
       setRecentlyClosed((prev) => prev.filter((_, i) => i !== safeIdx));
-      const reopened = createPreviewTab(target.url, target.isPrivate);
+      const reopened = createPreviewTab(target.url, target.isPrivate, activeSpaceId);
       reopened.title = target.title;
       setTabs((prev) => [...prev, reopened]);
       setActiveTabId(reopened.id);
@@ -832,7 +931,7 @@ export function BrowserShell() {
         [reopened.id]: { entries: [target.url], index: 0 },
       }));
     },
-    [isDesktop, recentlyClosed]
+    [activeSpaceId, isDesktop, recentlyClosed]
   );
 
   const handleSelectTab = useCallback(
@@ -882,12 +981,13 @@ export function BrowserShell() {
     (tabId: string) => {
       const source = tabs.find((t) => t.id === tabId);
       if (!source) return;
+      const targetSpace = sanitizeSpaceId(source.spaceId ?? activeSpaceId);
       if (isDesktop) {
-        desktopBridge.createTab(source.url, source.isPrivate).catch(() => {});
+        desktopBridge.createTab(source.url, source.isPrivate, targetSpace).catch(() => {});
         return;
       }
       const copy: TabMeta = {
-        ...createPreviewTab(source.url, source.isPrivate),
+        ...createPreviewTab(source.url, source.isPrivate, targetSpace),
         title: source.title,
         groupId: source.groupId ?? null,
       };
@@ -904,7 +1004,7 @@ export function BrowserShell() {
         [copy.id]: { entries: [source.url], index: 0 },
       }));
     },
-    [isDesktop, tabs]
+    [activeSpaceId, isDesktop, tabs]
   );
 
   const handleToggleSleepTab = useCallback((tabId: string) => {
@@ -1030,11 +1130,11 @@ export function BrowserShell() {
       setSplitTabId(null);
       return;
     }
-    const secondary = tabs.find((t) => t.id !== activeTab?.id);
+    const secondary = spaceTabs.find((t) => t.id !== activeTab?.id);
     if (secondary) {
       setSplitTabId(secondary.id);
     } else {
-      const created = createPreviewTab('https://v2.tauri.app/');
+      const created = createPreviewTab('https://v2.tauri.app/', false, activeSpaceId);
       setTabs((prev) => [...prev, created]);
       setNavStacks((prev) => ({
         ...prev,
@@ -1042,7 +1142,7 @@ export function BrowserShell() {
       }));
       setSplitTabId(created.id);
     }
-  }, [activeTab?.id, isDesktop, splitTabId, tabs]);
+  }, [activeSpaceId, activeTab?.id, isDesktop, spaceTabs, splitTabId]);
 
   const handleToggleReaderMode = useCallback(() => {
     const next = !readerMode;
@@ -1459,11 +1559,88 @@ export function BrowserShell() {
     [isDesktop, store.settings]
   );
 
+  const handleSelectSpace = useCallback(
+    (nextSpaceId: string) => {
+      const safeSpace = sanitizeSpaceId(nextSpaceId);
+      if (safeSpace === activeSpaceId) return;
+      handleUpdateSettings({ activeSpaceId: safeSpace });
+      if (splitTabId) {
+        const currentSplit = tabs.find((t) => t.id === splitTabId);
+        if (!currentSplit || sanitizeSpaceId(currentSplit.spaceId) !== safeSpace) {
+          setSplitTabId(null);
+        }
+      }
+      const existing = tabs.find((t) => sanitizeSpaceId(t.spaceId) === safeSpace);
+      if (existing) {
+        handleSelectTab(existing.id);
+      } else {
+        handleNewTab(false, NEWTAB_URL, safeSpace);
+      }
+      const label = spaces.find((s) => s.id === safeSpace)?.name ?? safeSpace;
+      setNotice(
+        isDesktop
+          ? `Switched to ${label} Space (isolated profile)`
+          : `Switched to ${label} Space`
+      );
+    },
+    [activeSpaceId, handleNewTab, handleSelectTab, handleUpdateSettings, isDesktop, spaces, splitTabId, tabs]
+  );
+
+  const handleOpenPanel = useCallback(
+    (panelId: string) => {
+      if (panelOpen && activePanelId === panelId) {
+        setPanelOpen(false);
+        return;
+      }
+      setActivePanelId(panelId);
+      setPanelOpen(true);
+    },
+    [activePanelId, panelOpen]
+  );
+
+  const handleAddWebPanel = useCallback(
+    (panel: WebPanelItem) => {
+      const current = store.settings.webPanels ?? DEFAULT_WEB_PANELS;
+      handleUpdateSettings({ webPanels: [...current, panel] });
+      setNotice(`Pinned ${panel.title} to side panel`);
+    },
+    [handleUpdateSettings, store.settings.webPanels]
+  );
+
+  const handleRemoveWebPanel = useCallback(
+    (panelId: string) => {
+      const current = store.settings.webPanels ?? DEFAULT_WEB_PANELS;
+      const next = current.filter((p) => p.id !== panelId);
+      handleUpdateSettings({ webPanels: next });
+      if (activePanelId === panelId) {
+        setActivePanelId(next[0]?.id ?? null);
+      }
+    },
+    [activePanelId, handleUpdateSettings, store.settings.webPanels]
+  );
+
+  const handleOpenPeekInSplit = useCallback(
+    (url: string) => {
+      if (isDesktop) {
+        handleNewTab(false, url);
+        return;
+      }
+      const created = createPreviewTab(url, false, activeSpaceId);
+      setTabs((prev) => [...prev, created]);
+      setNavStacks((prev) => ({
+        ...prev,
+        [created.id]: { entries: [url], index: 0 },
+      }));
+      setSplitTabId(created.id);
+    },
+    [activeSpaceId, handleNewTab, isDesktop]
+  );
+
   const handleAddExtension = useCallback(
     (ext: BrowserExtensionItem) => {
       setStore((prev) => ({
         ...prev,
-        extensions: [...(prev.extensions ?? BUILTIN_EXTENSIONS), ext],
+        extensions: [...(prev.extensions ?? []), ext],
       }));
       setNotice(`Loaded extension: ${ext.name} v${ext.version}`);
     },
@@ -1472,7 +1649,7 @@ export function BrowserShell() {
 
   const handleToggleExtension = useCallback(
     (id: string) => {
-      const currentList = store.extensions ?? BUILTIN_EXTENSIONS;
+      const currentList = store.extensions ?? [];
       const target = currentList.find((ext) => ext.id === id);
       const nextList = toggleExtensionById(currentList, id);
       const willEnable = target ? !target.enabled : false;
@@ -1509,14 +1686,14 @@ export function BrowserShell() {
 
   const handleToggleExtensionPin = useCallback(
     (id: string) => {
-      const currentList = store.extensions ?? BUILTIN_EXTENSIONS;
+      const currentList = store.extensions ?? [];
       const target = currentList.find((ext) => ext.id === id);
       if (isDesktop && target && target.source !== 'builtin') {
         desktopBridge.toggleExtensionPin(id).then(setStore).catch(() => {});
       }
       setStore((prev) => ({
         ...prev,
-        extensions: toggleExtensionPinById(prev.extensions ?? BUILTIN_EXTENSIONS, id),
+        extensions: toggleExtensionPinById(prev.extensions ?? [], id),
       }));
     },
     [isDesktop, store.extensions]
@@ -1524,7 +1701,7 @@ export function BrowserShell() {
 
   const handleRemoveExtension = useCallback(
     (id: string) => {
-      const currentList = store.extensions ?? BUILTIN_EXTENSIONS;
+      const currentList = store.extensions ?? [];
       const target = currentList.find((ext) => ext.id === id);
       if (!target || target.source === 'builtin') return;
       if (isDesktop) {
@@ -1532,7 +1709,7 @@ export function BrowserShell() {
       }
       setStore((prev) => ({
         ...prev,
-        extensions: removeExtensionById(prev.extensions ?? BUILTIN_EXTENSIONS, id),
+        extensions: removeExtensionById(prev.extensions ?? [], id),
       }));
       setNotice(`Removed extension: ${target.name}`);
     },
@@ -1562,7 +1739,7 @@ export function BrowserShell() {
       }
 
       setStore((prev) => {
-        const list = prev.extensions ?? BUILTIN_EXTENSIONS;
+        const list = prev.extensions ?? [];
         const exists = list.some((item) => item.id === extension.id);
         return {
           ...prev,
@@ -2330,16 +2507,19 @@ export function BrowserShell() {
         case 'toggle-split':
           handleToggleSplit();
           break;
+        case 'toggle-panel':
+          setPanelOpen((prev) => !prev);
+          break;
         case 'toggle-devtools':
           setDrawer((prev) => (prev === 'devtools' ? null : 'devtools'));
           break;
         case 'next-tab': {
-          const nextId = cycleTabId(tabs, activeTabId, 1);
+          const nextId = cycleTabId(spaceTabs, activeTabId, 1);
           if (nextId) handleSelectTab(nextId);
           break;
         }
         case 'prev-tab': {
-          const nextId = cycleTabId(tabs, activeTabId, -1);
+          const nextId = cycleTabId(spaceTabs, activeTabId, -1);
           if (nextId) handleSelectTab(nextId);
           break;
         }
@@ -2408,8 +2588,8 @@ export function BrowserShell() {
       handleToggleFullscreen,
       handleToggleSplit,
       handleUpdateSettings,
+      spaceTabs,
       store.settings.bookmarksBarVisible,
-      tabs,
     ]
   );
 
@@ -2427,6 +2607,9 @@ export function BrowserShell() {
           break;
         case 'cmd-toggle-sidebar':
           setSidebarOpen((prev) => !prev);
+          break;
+        case 'cmd-toggle-panel':
+          setPanelOpen((prev) => !prev);
           break;
         case 'cmd-toggle-reader':
           handleToggleReaderMode();
@@ -2519,6 +2702,10 @@ export function BrowserShell() {
       const key = event.key.toLowerCase();
 
       if (key === 'escape') {
+        if (peekUrl) {
+          setPeekUrl(null);
+          return;
+        }
         if (bookmarkMenu) {
           setBookmarkMenu(null);
           return;
@@ -2553,6 +2740,23 @@ export function BrowserShell() {
         }
         if (drawer) {
           setDrawer(null);
+          return;
+        }
+        if (panelOpen) {
+          setPanelOpen(false);
+          return;
+        }
+      }
+
+      // Check user-customized keyboard shortcuts first (skip while editing bindings)
+      if (!(settingsOpen && settingsSection === 'shortcuts')) {
+        const customAction = findShortcutActionForEvent(
+          event,
+          store.settings.customShortcuts
+        );
+        if (customAction) {
+          event.preventDefault();
+          runShortcut(customAction);
           return;
         }
       }
@@ -2692,6 +2896,9 @@ export function BrowserShell() {
       } else if (key === 's' && !event.shiftKey) {
         event.preventDefault();
         runShortcut('save-page');
+      } else if (key === 'e' && !event.shiftKey) {
+        event.preventDefault();
+        runShortcut('toggle-panel');
       } else if (key === 'f' && !settingsOpen) {
         event.preventDefault();
         runShortcut('find-in-page');
@@ -2743,8 +2950,12 @@ export function BrowserShell() {
     findOpen,
     handleSelectTab,
     orderedTabs,
+    panelOpen,
+    peekUrl,
     runShortcut,
     settingsOpen,
+    settingsSection,
+    store.settings.customShortcuts,
     tabSearchOpen,
   ]);
 
@@ -2758,7 +2969,7 @@ export function BrowserShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--diynosk-bg)] text-[var(--diynosk-text)]">
       <WindowChrome
-        tabs={tabs}
+        tabs={spaceTabs}
         groups={groups}
         activeTabId={activeTabId}
         tabLayout={store.settings.tabLayout}
@@ -2797,12 +3008,26 @@ export function BrowserShell() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {store.settings.tabLayout === 'sidebar' && sidebarOpen && (
           <TabSidebar
-            tabs={tabs}
+            tabs={spaceTabs}
             groups={groups}
+            spaces={spaces}
+            activeSpaceId={activeSpaceId}
+            collapsed={Boolean(store.settings.sidebarCollapsed)}
+            webPanels={webPanels}
+            activePanelId={activePanelId}
+            panelOpen={panelOpen}
             activeTabId={activeTabId}
             activeDrawer={downloadsOpen ? 'downloads' : drawer}
             accentColor={store.settings.accentColor}
             downloadsCount={downloads.length}
+            onSelectSpace={handleSelectSpace}
+            onToggleCollapsed={() =>
+              handleUpdateSettings({
+                sidebarCollapsed: !store.settings.sidebarCollapsed,
+              })
+            }
+            onOpenPanel={handleOpenPanel}
+            onSleepIdleTabs={handleSleepInactiveTabs}
             onSelectTab={handleSelectTab}
             onCloseTab={handleCloseTab}
             onToggleMuteTab={handleToggleMuteTab}
@@ -2848,7 +3073,7 @@ export function BrowserShell() {
             sidebarActive={store.settings.tabLayout === 'sidebar' && sidebarOpen}
             readerMode={readerMode}
             activeProfile={store.settings.activeProfile}
-            extensions={store.extensions ?? BUILTIN_EXTENSIONS}
+            extensions={store.extensions ?? []}
             downloads={downloads}
             vaultUnlocked={vaultUnlocked}
             vaultMatchCount={vaultMatchCount}
@@ -2931,7 +3156,7 @@ export function BrowserShell() {
               readerMode={readerMode}
               readerPrefs={readerPrefs}
               readingListCount={readingList.filter((r) => !r.isRead).length}
-              extensions={store.extensions ?? BUILTIN_EXTENSIONS}
+              extensions={store.extensions ?? []}
               findQuery={findOpen ? findQuery : ''}
               onSyncBounds={handleSyncBounds}
               onNavigate={handleNavigate}
@@ -2948,10 +3173,37 @@ export function BrowserShell() {
               onChangeSearchEngine={(searchEngine) =>
                 handleUpdateSettings({ searchEngine })
               }
+              onOpenCustomize={() => {
+                setSettingsSection('appearance');
+                setSettingsOpen(true);
+              }}
+              onSwapSplit={() => {
+                if (!activeTabId || !splitTabId || activeTabId === splitTabId) return;
+                const previousActive = activeTabId;
+                setActiveTabId(splitTabId);
+                setSplitTabId(previousActive);
+              }}
               onCloseSplit={() => setSplitTabId(null)}
+              onPeekUrl={(url) => setPeekUrl(url)}
             />
           </div>
         </main>
+
+        <WebPanelDrawer
+          open={panelOpen}
+          panels={webPanels}
+          activePanelId={activePanelId}
+          isDesktop={isDesktop}
+          accentColor={store.settings.accentColor}
+          onSelectPanel={setActivePanelId}
+          onAddPanel={handleAddWebPanel}
+          onRemovePanel={handleRemoveWebPanel}
+          onOpenInTab={(url) => {
+            handleNewTab(false, url);
+            setPanelOpen(false);
+          }}
+          onClose={() => setPanelOpen(false)}
+        />
 
         <BrowserDrawer
           drawer={drawer}
@@ -3078,7 +3330,7 @@ export function BrowserShell() {
           onPrintPage={handlePrintPage}
           onExportPage={handleExportPage}
           onClearOriginData={handleClearOriginData}
-          extensions={store.extensions ?? BUILTIN_EXTENSIONS}
+          extensions={store.extensions ?? []}
           onToggleExtension={handleToggleExtension}
           onToggleExtensionPin={handleToggleExtensionPin}
           onRemoveExtension={handleRemoveExtension}
@@ -3287,6 +3539,7 @@ export function BrowserShell() {
           onCloseOtherTabs={handleCloseOtherTabs}
           onCloseTabsToRight={handleCloseTabsToRight}
           onReopenClosed={() => handleRestoreClosedTab(0)}
+          onPeekTab={(url) => setPeekUrl(url)}
         />
 
         <TabSearchModal
@@ -3313,6 +3566,15 @@ export function BrowserShell() {
           readingListCount={readingList.length}
           onConfirm={handleConfirmClearData}
           onClose={() => setClearDataOpen(false)}
+        />
+
+        <PeekOverlay
+          url={peekUrl}
+          isDesktop={isDesktop}
+          accentColor={store.settings.accentColor}
+          onClose={() => setPeekUrl(null)}
+          onOpenInTab={(url) => handleNewTab(false, url)}
+          onOpenInSplit={handleOpenPeekInSplit}
         />
 
         {notice && (

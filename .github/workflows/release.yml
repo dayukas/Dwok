@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: diynosk-windows-release-${{ github.ref }}
+  group: dwok-windows-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -89,9 +89,11 @@ jobs:
           npm run lint
           npm run build
 
-      - name: Run Rust unit tests
+      - name: Check Rust compilation & run unit tests
         working-directory: src-tauri
-        run: cargo test -- --nocapture
+        run: |
+          cargo check --all-targets
+          cargo test --lib -- --nocapture
 
       - name: Build signed Windows installers and updater artifacts
         uses: tauri-apps/tauri-action@v0.6
@@ -102,9 +104,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ env.RELEASE_TAG }}
-          releaseName: 'Diynosk ${{ env.RELEASE_TAG }}'
+          releaseName: 'Dwok ${{ env.RELEASE_TAG }}'
           releaseBody: |
-            Windows desktop release of Diynosk Browser (${{ env.RELEASE_TAG }}).
+            Windows desktop release of Dwok Browser (${{ env.RELEASE_TAG }}).
 
             Includes signed NSIS (`.exe`), WiX (`.msi`), `.sig` signatures, and `latest.json` updater manifest.
           releaseDraft: false
@@ -128,7 +130,7 @@ jobs:
       - name: Upload installer & updater artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: diynosk-windows-${{ env.RELEASE_TAG }}
+          name: dwok-windows-${{ env.RELEASE_TAG }}
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe

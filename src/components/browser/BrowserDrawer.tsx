@@ -68,6 +68,7 @@ import {
   SEARCH_ENGINES,
 } from '../../utils/url';
 import { DownloadCategoryIcon } from './DownloadsPopover';
+import { SelectMenu } from './SelectMenu';
 
 interface BrowserDrawerProps {
   drawer: DrawerTab;
@@ -1488,43 +1489,48 @@ export function BrowserDrawer({
             {/* Search & Startup */}
             <div className="border-t border-[var(--diynosk-border)] pt-5">
               <h3 className="text-xs font-semibold">Search &amp; Startup</h3>
-              <label htmlFor="setting-engine" className="mt-3 block text-xs text-[var(--diynosk-muted)]">
+              <div className="mt-3 block text-xs text-[var(--diynosk-muted)]">
                 Default search engine
-              </label>
-              <select
-                id="setting-engine"
-                value={settings.searchEngine}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    searchEngine: e.target.value as BrowserSettings['searchEngine'],
-                  })
-                }
-                className="mt-1.5 h-9 w-full rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs focus:outline-none"
-              >
-                {SEARCH_ENGINES.map((engine) => (
-                  <option key={engine.id} value={engine.id}>
-                    {engine.label}
-                  </option>
-                ))}
-              </select>
+              </div>
+              <div className="mt-1.5">
+                <SelectMenu
+                  ariaLabel="Default search engine"
+                  value={settings.searchEngine}
+                  options={SEARCH_ENGINES.map((engine) => ({
+                    value: engine.id,
+                    label: engine.label,
+                  }))}
+                  onChange={(next) =>
+                    onUpdateSettings({
+                      searchEngine: next as BrowserSettings['searchEngine'],
+                    })
+                  }
+                  className="w-full"
+                  menuWidthClass="w-full min-w-[180px]"
+                />
+              </div>
 
-              <label htmlFor="setting-startup" className="mt-3 block text-xs text-[var(--diynosk-muted)]">
+              <div className="mt-3 block text-xs text-[var(--diynosk-muted)]">
                 On startup
-              </label>
-              <select
-                id="setting-startup"
-                value={settings.startupBehavior ?? 'newtab'}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    startupBehavior: e.target.value as StartupBehavior,
-                  })
-                }
-                className="mt-1.5 h-9 w-full rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs focus:outline-none"
-              >
-                <option value="newtab">Open New Tab page</option>
-                <option value="restore">Continue where you left off</option>
-                <option value="homepage">Open homepage</option>
-              </select>
+              </div>
+              <div className="mt-1.5">
+                <SelectMenu
+                  ariaLabel="On startup"
+                  value={settings.startupBehavior ?? 'newtab'}
+                  options={[
+                    { value: 'newtab', label: 'Open New Tab page' },
+                    { value: 'restore', label: 'Continue where you left off' },
+                    { value: 'homepage', label: 'Open homepage' },
+                  ]}
+                  onChange={(next) =>
+                    onUpdateSettings({
+                      startupBehavior: next as StartupBehavior,
+                    })
+                  }
+                  className="w-full"
+                  menuWidthClass="w-full min-w-[200px]"
+                />
+              </div>
 
               <label htmlFor="setting-homepage" className="mt-3 block text-xs text-[var(--diynosk-muted)]">
                 Homepage
@@ -1605,30 +1611,34 @@ export function BrowserDrawer({
                   className="h-8 w-full rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2.5 text-xs placeholder:text-[var(--diynosk-muted)] focus:outline-none"
                 />
                 <div className="flex gap-2">
-                  <select
-                    aria-label="New profile fingerprint mode"
+                  <SelectMenu
+                    compact
+                    ariaLabel="New profile fingerprint mode"
                     value={newProfileMode}
-                    onChange={(e) => setNewProfileMode(e.target.value as FingerprintMode)}
-                    className="h-8 flex-1 rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 text-xs focus:outline-none"
-                  >
-                    <option value="standard">Standard</option>
-                    <option value="strict">Strict</option>
-                    <option value="off">Off</option>
-                  </select>
-                  <select
-                    aria-label="New profile platform hint"
+                    options={[
+                      { value: 'standard', label: 'Standard' },
+                      { value: 'strict', label: 'Strict' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                    onChange={(next) => setNewProfileMode(next as FingerprintMode)}
+                    className="flex-1"
+                    menuWidthClass="min-w-[140px]"
+                  />
+                  <SelectMenu
+                    compact
+                    ariaLabel="New profile platform hint"
                     value={newProfilePlatform}
-                    onChange={(e) =>
-                      setNewProfilePlatform(
-                        e.target.value as 'Windows' | 'macOS' | 'Linux'
-                      )
+                    options={[
+                      { value: 'Windows', label: 'Windows' },
+                      { value: 'macOS', label: 'macOS' },
+                      { value: 'Linux', label: 'Linux' },
+                    ]}
+                    onChange={(next) =>
+                      setNewProfilePlatform(next as 'Windows' | 'macOS' | 'Linux')
                     }
-                    className="h-8 flex-1 rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 text-xs focus:outline-none"
-                  >
-                    <option value="Windows">Windows</option>
-                    <option value="macOS">macOS</option>
-                    <option value="Linux">Linux</option>
-                  </select>
+                    className="flex-1"
+                    menuWidthClass="min-w-[140px]"
+                  />
                   <button
                     type="submit"
                     className="h-8 shrink-0 rounded-md border border-[var(--diynosk-border)] px-3 text-xs font-medium hover:bg-[var(--diynosk-hover)]"
@@ -1676,20 +1686,22 @@ export function BrowserDrawer({
               <div className="mt-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--diynosk-muted)]">Anti-fingerprinting</span>
-                  <select
-                    aria-label="Fingerprint protection mode"
+                  <SelectMenu
+                    compact
+                    ariaLabel="Fingerprint protection mode"
                     value={settings.fingerprintProtection}
-                    onChange={(e) =>
+                    options={[
+                      { value: 'off', label: 'Off' },
+                      { value: 'standard', label: 'Standard' },
+                      { value: 'strict', label: 'Strict (WebGL + Canvas)' },
+                    ]}
+                    onChange={(next) =>
                       onUpdateSettings({
-                        fingerprintProtection: e.target.value as FingerprintMode,
+                        fingerprintProtection: next as FingerprintMode,
                       })
                     }
-                    className="rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2.5 py-1 text-xs focus:outline-none"
-                  >
-                    <option value="off">Off</option>
-                    <option value="standard">Standard</option>
-                    <option value="strict">Strict (WebGL + Canvas)</option>
-                  </select>
+                    menuWidthClass="min-w-[190px]"
+                  />
                 </div>
 
                 <label className="flex cursor-pointer items-center justify-between">
@@ -1849,16 +1861,19 @@ export function BrowserDrawer({
                   className="h-8 w-full rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2.5 text-xs placeholder:text-[var(--diynosk-muted)] focus:outline-none"
                 />
                 <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Site rule fingerprint mode"
+                  <SelectMenu
+                    compact
+                    ariaLabel="Site rule fingerprint mode"
                     value={siteRuleMode}
-                    onChange={(e) => setSiteRuleMode(e.target.value as FingerprintMode)}
-                    className="h-8 flex-1 rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 text-xs focus:outline-none"
-                  >
-                    <option value="strict">Strict</option>
-                    <option value="standard">Standard</option>
-                    <option value="off">Off</option>
-                  </select>
+                    options={[
+                      { value: 'strict', label: 'Strict' },
+                      { value: 'standard', label: 'Standard' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                    onChange={(next) => setSiteRuleMode(next as FingerprintMode)}
+                    className="flex-1"
+                    menuWidthClass="min-w-[140px]"
+                  />
                   <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
                     <input
                       type="checkbox"
@@ -1970,24 +1985,26 @@ export function BrowserDrawer({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[var(--diynosk-muted)]">Proxy mode</span>
-                  <select
-                    aria-label="Proxy mode"
+                  <SelectMenu
+                    compact
+                    ariaLabel="Proxy mode"
                     value={proxyConfig.mode}
-                    onChange={(e) =>
+                    options={[
+                      { value: 'direct', label: 'Direct' },
+                      { value: 'system', label: 'System proxy' },
+                      { value: 'http', label: 'HTTP proxy' },
+                      { value: 'socks5', label: 'SOCKS5 proxy' },
+                    ]}
+                    onChange={(next) =>
                       onUpdateSettings({
                         proxyConfig: {
                           ...proxyConfig,
-                          mode: e.target.value as ProxyMode,
+                          mode: next as ProxyMode,
                         },
                       })
                     }
-                    className="rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2.5 py-1 text-xs focus:outline-none"
-                  >
-                    <option value="direct">Direct</option>
-                    <option value="system">System proxy</option>
-                    <option value="http">HTTP proxy</option>
-                    <option value="socks5">SOCKS5 proxy</option>
-                  </select>
+                    menuWidthClass="min-w-[160px]"
+                  />
                 </div>
 
                 {(proxyConfig.mode === 'http' || proxyConfig.mode === 'socks5') && (

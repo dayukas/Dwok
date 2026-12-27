@@ -50,8 +50,8 @@ pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {
     const origGetParameter = WebGLRenderingContext && WebGLRenderingContext.prototype.getParameter;
     if (origGetParameter) {
       WebGLRenderingContext.prototype.getParameter = function(param) {
-        if (param === 37445) return 'Diynosk Shielded Vendor';
-        if (param === 37446) return 'Diynosk Angle Renderer';
+        if (param === 37445) return 'Dwok Shielded Vendor';
+        if (param === 37446) return 'Dwok Angle Renderer';
         return origGetParameter.apply(this, arguments);
       };
     }
@@ -86,31 +86,148 @@ pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {
     }
 }
 
+/// Lightweight cosmetic + reject-only GDPR cookie banner script injected
+/// exclusively into external child webviews when Shields and cookie auto-reject
+/// are enabled. Never clicks "Accept" buttons and avoids heavy observers.
+pub fn build_cookie_banner_init_script() -> &'static str {
+    r#"(function() {
+  try {
+    if (window.__dwokCookieShieldInstalled) return;
+    window.__dwokCookieShieldInstalled = true;
+    const CSS = [
+      '#onetrust-banner-sdk',
+      '#onetrust-consent-sdk .onetrust-pc-dark-filter',
+      '#CybotCookiebotDialog',
+      '#CybotCookiebotDialogBodyUnderlay',
+      '.qc-cmp2-container',
+      '.fc-consent-root',
+      '.didomi-popup-backdrop',
+      '#didomi-host',
+      '.osano-cm-dialog',
+      '.osano-cm-window',
+      '#truste-consent-track',
+      '#cookie-law-info-bar',
+      '.cc-window.cc-banner',
+      '.cky-consent-container',
+      '[id^="sp_message_container_"]',
+      '[id*="cookie-banner" i]',
+      '[class*="cookie-banner" i]',
+      '[id*="gdpr-banner" i]',
+      '[aria-label*="cookie consent" i]'
+    ].join(',') + '{display:none!important;visibility:hidden!important;pointer-events:none!important;}';
+
+    const injectStyle = () => {
+      if (document.getElementById('dwok-cookie-shield-style')) return;
+      const root = document.head || document.documentElement;
+      if (!root) return;
+      const st = document.createElement('style');
+      st.id = 'dwok-cookie-shield-style';
+      st.textContent = CSS;
+      root.appendChild(st);
+    };
+
+    const REJECT_RE = /^\s*(reject all|decline all|deny all|refuse all|only essential|essential only|necessary only|use necessary cookies only|continue without accepting|reject non-essential)\s*$/i;
+    const CONTAINER_SEL = '#onetrust-banner-sdk,#CybotCookiebotDialog,.qc-cmp2-container,.fc-consent-root,#didomi-host,.osano-cm-dialog,.cky-consent-container,[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="gdpr" i]';
+
+    let clicked = false;
+    const tryRejectOnce = () => {
+      if (clicked) return;
+      const containers = document.querySelectorAll(CONTAINER_SEL);
+      for (const container of containers) {
+        const buttons = container.querySelectorAll('button, a[role="button"], [role="button"]');
+        for (const btn of buttons) {
+          const text = (btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '').trim();
+          if (text && REJECT_RE.test(text)) {
+            clicked = true;
+            try { btn.click(); } catch (_) {}
+            return;
+          }
+        }
+      }
+    };
+
+    injectStyle();
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {
+        injectStyle();
+        tryRejectOnce();
+      }, { once: true });
+    } else {
+      tryRejectOnce();
+    }
+    setTimeout(() => {
+      injectStyle();
+      tryRejectOnce();
+    }, 1200);
+  } catch (_) {}
+})();"#
+}
+
 #[cfg(windows)]
 mod imp {
     use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview};
+    use url::Url;
+    use uuid::Uuid;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
     };
-    use webview2_com::{AcceleratorKeyPressedEventHandler, WebResourceRequestedEventHandler};
+    use webview2_com::{
+        AcceleratorKeyPressedEventHandler, PermissionRequestedEventHandler,
+        WebResourceRequestedEventHandler,
+    };
     use windows::core::{w, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_CONTROL, VK_DELETE, VK_F12, VK_F5, VK_OEM_5, VK_OEM_COMMA,
         VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT, VK_TAB,
     };
 
-    use crate::models::ShortcutEvent;
+    use crate::models::{PermissionRequestEvent, ShortcutEvent};
     use crate::state::AppState;
     use crate::tabs::record_blocked_event;
 
     const SHELL_LABEL: &str = "shell";
+
+    fn permission_kind_key(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+        if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+            Some("camera")
+        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+            Some("microphone")
+        } else if kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION {
+            Some("location")
+        } else if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+            Some("notifications")
+        } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+            Some("clipboard")
+        } else {
+            None
+        }
+    }
+
+    fn rule_decision_for_kind<'a>(
+        rule: &'a crate::models::SitePermissionRule,
+        kind: &str,
+    ) -> &'a str {
+        match kind {
+            "camera" => &rule.camera,
+            "microphone" => &rule.microphone,
+            "location" => &rule.location,
+            "notifications" => &rule.notifications,
+            "clipboard" => &rule.clipboard,
+            "screen" => &rule.screen,
+            _ => "deny",
+        }
+    }
 
     fn resource_context_to_adblock_type(ctx: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
         if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT {
@@ -169,6 +286,7 @@ mod imp {
             x if x == u32::from(b'D') => {
                 Some(if shift { "bookmark-all" } else { "toggle-bookmark" })
             }
+            x if x == u32::from(b'E') => Some("toggle-panel"),
             x if x == u32::from(b'F') => Some("find-in-page"),
             x if x == u32::from(b'P') => Some("print-page"),
             x if x == u32::from(b'C') && shift => Some("copy-clean-url"),
@@ -190,6 +308,8 @@ mod imp {
         let key_app = app.clone();
         let req_app = app.clone();
         let req_tab_id = tab_id.to_string();
+        let perm_app = app.clone();
+        let perm_tab_id = tab_id.to_string();
 
         let _ = webview.with_webview(move |platform_webview| unsafe {
             let controller = platform_webview.controller();
@@ -306,6 +426,91 @@ mod imp {
                     Ok(())
                 }));
             let _ = core.add_WebResourceRequested(&req_handler, &mut req_token);
+
+            // 3. Strict deny-by-default interception for sensitive WebView2 site permissions.
+            // Never allows WebView2 to display an unguarded native prompt; checks session then
+            // persistent origin rules, and notifies the trusted shell UI when user approval is needed.
+            let mut perm_token = 0i64;
+            let perm_handler =
+                PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    let _ = args.PermissionKind(&mut kind);
+                    let mut uri_ptr = PWSTR::null();
+                    let raw_uri = if args.Uri(&mut uri_ptr).is_ok() {
+                        pwstr_to_string(uri_ptr)
+                    } else {
+                        String::new()
+                    };
+
+                    let Some(kind_key) = permission_kind_key(kind) else {
+                        // Unknown or unsupported sensitive permissions are strictly denied.
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                        let _ = args.SetHandled(true);
+                        return Ok(());
+                    };
+
+                    let origin = Url::parse(&raw_uri)
+                        .map(|u| u.origin().ascii_serialization())
+                        .unwrap_or_default();
+
+                    if origin.is_empty() || origin == "null" {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                        let _ = args.SetHandled(true);
+                        return Ok(());
+                    }
+
+                    let decision = {
+                        let state = perm_app.state::<AppState>();
+                        if let Ok(guard) = state.inner.lock() {
+                            if let Some(session_val) = guard
+                                .session_permissions
+                                .get(&origin)
+                                .and_then(|m| m.get(kind_key))
+                            {
+                                session_val.clone()
+                            } else if let Some(rule) = guard
+                                .store
+                                .site_permissions
+                                .iter()
+                                .find(|r| r.origin == origin)
+                            {
+                                rule_decision_for_kind(rule, kind_key).to_string()
+                            } else {
+                                "ask".to_string()
+                            }
+                        } else {
+                            "deny".to_string()
+                        }
+                    };
+
+                    if decision == "allow" {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                        let _ = args.SetHandled(true);
+                        return Ok(());
+                    }
+
+                    // Deny synchronously (fail-closed) so no request can bypass user approval.
+                    let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                    let _ = args.SetHandled(true);
+
+                    if decision != "deny" {
+                        let _ = perm_app.emit_to(
+                            EventTarget::webview(SHELL_LABEL),
+                            "diynosk://permission-requested",
+                            PermissionRequestEvent {
+                                id: format!("perm-{}", Uuid::new_v4().simple()),
+                                tab_id: perm_tab_id.clone(),
+                                origin,
+                                kind: kind_key.to_string(),
+                            },
+                        );
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
         });
     }
 

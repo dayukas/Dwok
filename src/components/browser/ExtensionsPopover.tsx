@@ -268,9 +268,25 @@ export function ExtensionsPopover({
         }`}
       >
         {sorted.length === 0 ? (
-          <p className="px-3 py-6 text-center text-xs text-[var(--diynosk-muted)]">
-            No extensions installed.
-          </p>
+          <div className="flex flex-col items-center px-5 py-6 text-center">
+            <Puzzle className="h-6 w-6 text-[var(--diynosk-muted)] opacity-55" aria-hidden="true" />
+            <p className="mt-2.5 text-[13px] font-medium text-[var(--diynosk-text)]">
+              No extensions installed
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--diynosk-muted)]">
+              Install extensions from the Chrome Web Store or load an unpacked folder.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenManage();
+              }}
+              className="mt-3.5 inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-3.5 text-xs font-medium text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+            >
+              Add extensions
+            </button>
+          </div>
         ) : (
           <>
             {active.length > 0 && (

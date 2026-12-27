@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { EyeOff, Pencil, Plus, Search, Shield, X } from 'lucide-react';
+import { EyeOff, Pencil, Plus, Search, Shield, SlidersHorizontal, X } from 'lucide-react';
 import {
   AppearanceConfig,
   BrowserTheme,
@@ -14,72 +14,75 @@ import { extractInitials, getDisplayHost, SEARCH_ENGINES } from '../../utils/url
 import { DwokLogo } from './DiynoskLogo';
 import { SelectMenu } from './SelectMenu';
 
+const SEARCH_ENGINE_META: Record<
+  SearchEngineId,
+  { domain: string; initial: string; color: string; description: string }
+> = {
+  brave: {
+    domain: 'search.brave.com',
+    initial: 'B',
+    color: '#FB542B',
+    description: 'Private independent search',
+  },
+  duckduckgo: {
+    domain: 'duckduckgo.com',
+    initial: 'D',
+    color: '#DE5833',
+    description: 'Tracker-free web search',
+  },
+  google: {
+    domain: 'google.com',
+    initial: 'G',
+    color: '#4285F4',
+    description: 'Classic web results',
+  },
+  kagi: {
+    domain: 'kagi.com',
+    initial: 'K',
+    color: '#FFB319',
+    description: 'Ad-free paid search',
+  },
+};
+
 function SearchEngineGlyph({ id }: { id: SearchEngineId }) {
-  switch (id) {
-    case 'brave':
-      return (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M8 1.5L13 3.4L12.1 9.6L8 14.5L3.9 9.6L3 3.4L8 1.5Z"
-            fill="#FB542B"
-          />
-          <path
-            d="M8 4.1L10.6 5.2L9.9 8.7L8 11.2L6.1 8.7L5.4 5.2L8 4.1Z"
-            fill="#FFFFFF"
-            fillOpacity="0.92"
-          />
-          <circle cx="8" cy="7.2" r="1.1" fill="#FB542B" />
-        </svg>
-      );
-    case 'duckduckgo':
-      return (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.5" fill="#DE5833" />
-          <path
-            d="M6.4 10.6C6.4 8.2 6.8 5.2 8.7 5.2C10.1 5.2 10.4 6.1 10.4 6.8C10.4 7.3 10.2 7.7 9.8 7.9L11.3 8.4C11.4 8.9 10.9 9.4 10.1 9.4H9.1L9.5 11.1L6.4 10.6Z"
-            fill="#FFFFFF"
-          />
-          <circle cx="8.9" cy="6.8" r="0.65" fill="#2A2A2A" />
-        </svg>
-      );
-    case 'google':
-      return (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M14.2 8.15C14.2 7.68 14.16 7.22 14.08 6.78H8V9.36H11.48C11.33 10.16 10.87 10.84 10.19 11.29V12.95H12.27C13.49 11.83 14.2 10.15 14.2 8.15Z"
-            fill="#4285F4"
-          />
-          <path
-            d="M8 14.5C9.74 14.5 11.21 13.92 12.27 12.95L10.19 11.29C9.61 11.68 8.87 11.92 8 11.92C6.31 11.92 4.88 10.78 4.37 9.25H2.22V10.96C3.28 13.06 5.47 14.5 8 14.5Z"
-            fill="#34A853"
-          />
-          <path
-            d="M4.37 9.25C4.24 8.86 4.17 8.44 4.17 8C4.17 7.56 4.24 7.14 4.37 6.75V5.04H2.22C1.78 5.93 1.53 6.93 1.53 8C1.53 9.07 1.78 10.07 2.22 10.96L4.37 9.25Z"
-            fill="#FBBC05"
-          />
-          <path
-            d="M8 4.08C8.95 4.08 9.8 4.41 10.47 5.05L12.32 3.2C11.2 2.15 9.74 1.5 8 1.5C5.47 1.5 3.28 2.94 2.22 5.04L4.37 6.75C4.88 5.22 6.31 4.08 8 4.08Z"
-            fill="#EA4335"
-          />
-        </svg>
-      );
-    case 'kagi':
-    default:
-      return (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.5" fill="#FFB319" />
-          <circle cx="6.7" cy="7.5" r="2.3" stroke="#1A1611" strokeWidth="1.5" />
-          <path d="M8.5 9.3L11 11.4" stroke="#1A1611" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      );
+  const [failed, setFailed] = useState(false);
+  const meta = SEARCH_ENGINE_META[id];
+
+  useEffect(() => {
+    setFailed(false);
+  }, [id]);
+
+  if (failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white"
+        style={{ backgroundColor: meta.color }}
+      >
+        {meta.initial}
+      </span>
+    );
   }
+
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(meta.domain)}&sz=64`}
+      alt=""
+      width={16}
+      height={16}
+      loading="eager"
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="h-4 w-4 rounded-sm object-contain"
+    />
+  );
 }
 
 const SEARCH_ENGINE_DESCRIPTIONS: Record<SearchEngineId, string> = {
-  brave: 'Private & independent index',
-  duckduckgo: 'Tracker-free web search',
-  google: 'Classic web results',
-  kagi: 'Ad-free paid search',
+  brave: SEARCH_ENGINE_META.brave.description,
+  duckduckgo: SEARCH_ENGINE_META.duckduckgo.description,
+  google: SEARCH_ENGINE_META.google.description,
+  kagi: SEARCH_ENGINE_META.kagi.description,
 };
 
 interface NewTabPageProps {
@@ -101,6 +104,7 @@ interface NewTabPageProps {
   onUpdatePin?: (id: string, title: string, url: string, accent: string) => void;
   onRemovePin: (id: string) => void;
   onChangeSearchEngine: (engine: SearchEngineId) => void;
+  onOpenCustomize?: () => void;
 }
 
 function ShortcutFavicon({ host, title }: { host: string; title: string }) {
@@ -166,6 +170,7 @@ export function NewTabPage({
   onUpdatePin,
   onRemovePin,
   onChangeSearchEngine,
+  onOpenCustomize,
 }: NewTabPageProps) {
   const ntp = useMemo(() => getNtpAppearance(appearance), [appearance]);
   const safeWallpaperUrl = sanitizeImageUrl(ntp.imageUrl);
@@ -462,7 +467,7 @@ export function NewTabPage({
             value={searchEngine}
             options={searchEngineOptions}
             onChange={(next) => onChangeSearchEngine(next)}
-            menuWidthClass="min-w-[216px]"
+            menuWidthClass="min-w-[248px]"
             className="shrink-0"
           />
         </form>
@@ -641,6 +646,19 @@ export function NewTabPage({
         </section>
         )}
       </div>
+
+      {!isPrivate && onOpenCustomize && (
+        <button
+          type="button"
+          onClick={onOpenCustomize}
+          aria-label="Customize Dwok New Tab & appearance"
+          title="Customize appearance"
+          className="sticky bottom-0 z-20 mt-auto shrink-0 self-end flex h-8 items-center gap-1.5 rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)]/85 px-3 text-[11px] font-medium text-[var(--diynosk-muted)] shadow-sm backdrop-blur-md transition-colors hover:border-[var(--diynosk-accent)]/50 hover:bg-[var(--diynosk-surface-elevated)] hover:text-[var(--diynosk-text)]"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">Customize</span>
+        </button>
+      )}
     </div>
   );
 }

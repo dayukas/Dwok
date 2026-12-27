@@ -38,6 +38,7 @@ import {
   PageExportFormat,
   PermissionDecision,
   SettingsSection,
+  SitePermissionKind,
   SitePermissionRule,
   TabMeta,
 } from '../../types/browser';
@@ -78,6 +79,7 @@ interface OmniboxPopoversProps {
   onClosePopover: () => void;
   onUpdateSettings: (patch: Partial<BrowserSettings>) => void;
   onUpdateSitePermission: (rule: SitePermissionRule) => void;
+  onTriggerPermissionPrompt?: (origin: string, kind: SitePermissionKind) => void;
   onToggleSiteShieldsPause: (host: string) => void;
   onSaveBookmark: (data: { title: string; url: string; folder?: string }) => void;
   onRemoveBookmarkById: (id: string) => void;
@@ -123,6 +125,8 @@ const PERMISSION_LABELS: Array<{
   { key: 'microphone', label: 'Microphone' },
   { key: 'location', label: 'Location' },
   { key: 'notifications', label: 'Notifications' },
+  { key: 'clipboard', label: 'Clipboard read' },
+  { key: 'screen', label: 'Screen capture' },
 ];
 
 function anchoredStyle(anchor: PopoverAnchor | null, width: number, alignRight: boolean) {
@@ -152,6 +156,7 @@ export function OmniboxPopovers({
   onClosePopover,
   onUpdateSettings,
   onUpdateSitePermission,
+  onTriggerPermissionPrompt,
   onToggleSiteShieldsPause,
   onSaveBookmark,
   onRemoveBookmarkById,
@@ -334,7 +339,7 @@ export function OmniboxPopovers({
                 <SelectMenu
                   compact
                   ariaLabel={`${label} permission`}
-                  value={currentPerm[key]}
+                  value={currentPerm[key] ?? 'deny'}
                   menuWidthClass="min-w-[144px]"
                   options={[
                     { value: 'deny', label: 'Block (Default)' },
@@ -350,6 +355,19 @@ export function OmniboxPopovers({
                 />
               </div>
             ))}
+            {!isDesktop && !activeTab?.isInternal && onTriggerPermissionPrompt && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTriggerPermissionPrompt(origin, 'camera');
+                  onClosePopover();
+                }}
+                className="mt-1 inline-flex text-[11px] font-medium hover:underline"
+                style={{ color: settings.accentColor }}
+              >
+                Preview permission prompt…
+              </button>
+            )}
           </div>
 
           {!activeTab?.isInternal && currentHost && (

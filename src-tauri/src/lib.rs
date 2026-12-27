@@ -42,7 +42,7 @@ pub fn run() {
                 // `shadow(true)` restores Windows 11 rounded corners and 1px frame border
                 // on frameless windows; `min_inner_size <= 500` lets Snap Layouts bind all zones.
                 let Ok(window) = WindowBuilder::new(&handle, "main")
-                    .title("Diynosk")
+                    .title("Dwok")
                     .inner_size(initial_width, initial_height)
                     .min_inner_size(480.0, 480.0)
                     .decorations(false)
@@ -72,7 +72,7 @@ pub fn run() {
                 });
 
                 // Open the initial New Tab cleanly inside the shell.
-                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()), false);
+                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()), false, None);
             });
 
             Ok(())
@@ -103,6 +103,8 @@ pub fn run() {
             commands::clear_history,
             commands::clear_browsing_data,
             commands::update_site_permission,
+            commands::remove_site_permission,
+            commands::resolve_permission_request,
             commands::save_pinned_site,
             commands::remove_pinned_site,
             commands::update_settings,
@@ -126,5 +128,5 @@ pub fn run() {
             commands::vault_wipe,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Diynosk browser");
+        .expect("error while running Dwok browser");
 }

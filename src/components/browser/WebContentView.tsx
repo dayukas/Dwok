@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef } from 'react';
-import { ArrowUpRight, BookOpen, Shield, X } from 'lucide-react';
+import { Fragment, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, ArrowUpRight, BookOpen, Eye, Shield, X } from 'lucide-react';
 import {
   AppearanceConfig,
   BrowserExtensionItem,
@@ -49,6 +49,9 @@ interface WebContentViewProps {
   onUpdatePin?: (id: string, title: string, url: string, accent: string) => void;
   onRemovePin: (id: string) => void;
   onChangeSearchEngine: (engine: SearchEngineId) => void;
+  onOpenCustomize?: () => void;
+  onPeekUrl?: (url: string) => void;
+  onSwapSplit?: () => void;
   onCloseSplit: () => void;
 }
 
@@ -118,9 +121,37 @@ export function WebContentView({
   onUpdatePin,
   onRemovePin,
   onChangeSearchEngine,
+  onOpenCustomize,
+  onPeekUrl,
+  onSwapSplit,
   onCloseSplit,
 }: WebContentViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [splitRatio, setSplitRatio] = useState(50);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+
+  const handleSplitPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    setDraggingSplit(true);
+    const updateFromClientX = (clientX: number) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((clientX - rect.left) / rect.width) * 100;
+      setSplitRatio(Math.round(Math.max(25, Math.min(75, pct)) * 10) / 10);
+    };
+    const onMove = (moveEvent: PointerEvent) => updateFromClientX(moveEvent.clientX);
+    const onUp = () => {
+      setDraggingSplit(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   useEffect(() => {
     if (!isDesktop || !containerRef.current) return;
@@ -167,6 +198,7 @@ export function WebContentView({
           onUpdatePin={onUpdatePin}
           onRemovePin={onRemovePin}
           onChangeSearchEngine={onChangeSearchEngine}
+          onOpenCustomize={onOpenCustomize}
         />
       );
     }
@@ -352,15 +384,37 @@ export function WebContentView({
           {!readerMode && (
             <div className="mt-7 flex flex-wrap gap-2">
               {preview.quickLinks.map((link) => (
-                <button
+                <div
                   key={link.url}
-                  type="button"
-                  onClick={() => onNavigate(link.url, tab.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-3.5 py-2 text-xs font-medium text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+                  className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface)]"
                 >
-                  {link.label}
-                  <ArrowUpRight className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      if (e.altKey && onPeekUrl) {
+                        onPeekUrl(link.url);
+                      } else {
+                        onNavigate(link.url, tab.id);
+                      }
+                    }}
+                    title="Click to open · Alt+Click to Peek"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+                  >
+                    {link.label}
+                    <ArrowUpRight className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                  </button>
+                  {onPeekUrl && (
+                    <button
+                      type="button"
+                      onClick={() => onPeekUrl(link.url)}
+                      aria-label={`Peek ${link.label}`}
+                      title={`Peek ${link.label} (Alt+Click)`}
+                      className="flex h-full items-center border-l border-[var(--diynosk-border)] px-2 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -373,22 +427,81 @@ export function WebContentView({
     return (
       <div
         ref={containerRef}
-        className="relative grid flex-1 grid-cols-1 divide-y divide-[var(--diynosk-border)] overflow-hidden lg:grid-cols-2 lg:divide-x lg:divide-y-0"
+        className={`relative flex flex-1 flex-col overflow-hidden lg:flex-row ${
+          draggingSplit ? 'select-none cursor-col-resize' : ''
+        }`}
       >
-        <div className="relative min-h-0 overflow-hidden">{renderTabPane(activeTab, false)}</div>
-        <div className="relative flex min-h-0 flex-col overflow-hidden">
-          <div className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-3 text-xs text-[var(--diynosk-muted)]">
+        <div
+          className="relative min-h-0 flex-1 overflow-hidden lg:flex-none lg:basis-[var(--split-basis)]"
+          style={{ ['--split-basis' as string]: `${splitRatio}%` }}
+        >
+          <div className="h-full w-full overflow-hidden">{renderTabPane(activeTab, false)}</div>
+        </div>
+
+        {/* Mobile / tablet horizontal separator */}
+        <div className="h-px shrink-0 bg-[var(--diynosk-border)] lg:hidden" aria-hidden="true" />
+
+        {/* Desktop draggable resize divider */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize split view"
+          aria-valuenow={Math.round(splitRatio)}
+          aria-valuemin={25}
+          aria-valuemax={75}
+          tabIndex={0}
+          onPointerDown={handleSplitPointerDown}
+          onDoubleClick={() => setSplitRatio(50)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') setSplitRatio((r) => Math.max(25, r - 2));
+            if (e.key === 'ArrowRight') setSplitRatio((r) => Math.min(75, r + 2));
+            if (e.key === 'Enter') setSplitRatio(50);
+          }}
+          title="Drag to resize · Double-click to reset 50/50"
+          className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-[var(--diynosk-border)]/70 transition-colors hover:bg-[var(--diynosk-accent)]/60 focus-visible:bg-[var(--diynosk-accent)] focus-visible:outline-none lg:flex"
+          style={draggingSplit ? { backgroundColor: 'var(--diynosk-accent)' } : undefined}
+        >
+          <div
+            className={`h-8 w-0.5 rounded-full transition-colors ${
+              draggingSplit
+                ? 'bg-white'
+                : 'bg-[var(--diynosk-muted)]/50 group-hover:bg-white'
+            }`}
+          />
+          {draggingSplit && (
+            <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] px-2 py-0.5 font-mono-tabular text-[10px] font-medium whitespace-nowrap text-[var(--diynosk-text)] shadow-lg">
+              {Math.round(splitRatio)}% · {Math.round(100 - splitRatio)}%
+            </div>
+          )}
+        </div>
+
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-3 text-xs text-[var(--diynosk-muted)]">
             <span className="truncate font-medium text-[var(--diynosk-text)]">
               Split · {getDisplayHost(splitTab.url)}
             </span>
-            <button
-              type="button"
-              onClick={onCloseSplit}
-              aria-label="Close split pane"
-              className="flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {onSwapSplit && (
+                <button
+                  type="button"
+                  onClick={onSwapSplit}
+                  aria-label="Swap split panes"
+                  title="Swap panes"
+                  className="flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                >
+                  <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onCloseSplit}
+                aria-label="Close split pane"
+                title="Close split pane"
+                className="flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">{renderTabPane(splitTab, true)}</div>
         </div>

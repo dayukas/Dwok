@@ -49,8 +49,9 @@ pub async fn create_tab(
     app: AppHandle,
     url: Option<String>,
     is_private: Option<bool>,
+    space_id: Option<String>,
 ) -> Result<TabMeta, String> {
-    create_tab_impl(&app, url, is_private.unwrap_or(false))
+    create_tab_impl(&app, url, is_private.unwrap_or(false), space_id)
 }
 
 #[tauri::command]
@@ -288,6 +289,129 @@ pub fn add_bookmark(app: AppHandle, title: String, url: String) -> Result<Browse
 }
 
 #[tauri::command]
+pub fn remove_site_permission(app: AppHandle, origin: String) -> Result<BrowserStore, String> {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.store.site_permissions.retain(|r| r.origin != origin);
+        guard.session_permissions.remove(&origin);
+        guard.store.clone()
+    };
+    save_store(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+fn set_rule_field(rule: &mut SitePermissionRule, kind: &str, value: String) -> bool {
+    match kind {
+        "camera" => {
+            rule.camera = value;
+            true
+        }
+        "microphone" => {
+            rule.microphone = value;
+            true
+        }
+        "location" => {
+            rule.location = value;
+            true
+        }
+        "notifications" => {
+            rule.notifications = value;
+            true
+        }
+        "clipboard" => {
+            rule.clipboard = value;
+            true
+        }
+        "screen" => {
+            rule.screen = value;
+            true
+        }
+        _ => false,
+    }
+}
+
+#[tauri::command]
+pub fn resolve_permission_request(
+    app: AppHandle,
+    origin: String,
+    kind: String,
+    allow: bool,
+    remember: String,
+) -> Result<BrowserStore, String> {
+    let valid_kind = matches!(
+        kind.as_str(),
+        "camera" | "microphone" | "location" | "notifications" | "clipboard" | "screen"
+    );
+    if !valid_kind {
+        return Err("Unsupported permission type.".to_string());
+    }
+    let clean_origin = origin.trim().to_string();
+    if clean_origin.is_empty() || clean_origin == "null" {
+        return Err("Invalid origin.".to_string());
+    }
+    let decision = if allow { "allow" } else { "deny" }.to_string();
+
+    let (snapshot, should_save) = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        let mut save = false;
+        match remember.as_str() {
+            "session" => {
+                guard
+                    .session_permissions
+                    .entry(clean_origin)
+                    .or_default()
+                    .insert(kind, decision);
+            }
+            "always" => {
+                if let Some(map) = guard.session_permissions.get_mut(&clean_origin) {
+                    map.remove(&kind);
+                }
+                if let Some(existing) = guard
+                    .store
+                    .site_permissions
+                    .iter_mut()
+                    .find(|r| r.origin == clean_origin)
+                {
+                    set_rule_field(existing, &kind, decision);
+                } else {
+                    let mut rule = SitePermissionRule {
+                        origin: clean_origin,
+                        camera: "deny".to_string(),
+                        microphone: "deny".to_string(),
+                        location: "deny".to_string(),
+                        notifications: "deny".to_string(),
+                        clipboard: "deny".to_string(),
+                        screen: "deny".to_string(),
+                    };
+                    set_rule_field(&mut rule, &kind, decision);
+                    guard.store.site_permissions.push(rule);
+                }
+                save = true;
+            }
+            _ => {
+                // "once" / Ask every time: keep zero persistent allow rule
+                if let Some(map) = guard.session_permissions.get_mut(&clean_origin) {
+                    map.remove(&kind);
+                }
+            }
+        }
+        (guard.store.clone(), save)
+    };
+    if should_save {
+        save_store(&app, &snapshot)?;
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
 pub fn remove_bookmark(app: AppHandle, id: String) -> Result<BrowserStore, String> {
     let snapshot = {
         let state = app.state::<AppState>();
@@ -354,6 +478,7 @@ pub fn clear_browsing_data(
         }
         if clear_permissions {
             guard.store.site_permissions.clear();
+            guard.session_permissions.clear();
         }
         if clear_closed_tabs {
             guard.recently_closed.clear();

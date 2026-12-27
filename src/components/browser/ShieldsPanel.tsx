@@ -406,6 +406,26 @@ export function ShieldsPanel({
             </label>
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span>Auto-reject &amp; hide cookie banners</span>
+              <input
+                type="checkbox"
+                checked={settings.cookieBannerAutoReject !== false}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  const currentLists = settings.enabledFilterLists ?? [...ALL_FILTER_LIST_IDS];
+                  const nextLists = enabled
+                    ? Array.from(new Set([...currentLists, 'annoyances-cookies' as const]))
+                    : currentLists.filter((id) => id !== 'annoyances-cookies');
+                  onUpdateSettings({
+                    cookieBannerAutoReject: enabled,
+                    enabledFilterLists: nextLists,
+                  });
+                }}
+                className="h-4 w-4 accent-[var(--diynosk-accent)]"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-2">
               <span>Block scripts (JavaScript)</span>
               <input
                 type="checkbox"

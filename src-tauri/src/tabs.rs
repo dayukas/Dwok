@@ -19,8 +19,8 @@ use crate::storage::save_store;
 use crate::url_utils::{favicon_url_for, is_safe_web_url, resolve_omnibox_input};
 use crate::win_chrome::sync_maximize_overlay;
 use crate::win_webview2::{
-    attach_tab_webview2_hooks, build_fingerprint_init_script, set_webview_memory_low,
-    set_webview_muted,
+    attach_tab_webview2_hooks, build_cookie_banner_init_script, build_fingerprint_init_script,
+    set_webview_memory_low, set_webview_muted,
 };
 
 const MAX_HISTORY_ENTRIES: usize = 500;
@@ -36,13 +36,36 @@ const MAIN_WINDOW_LABEL: &str = "main";
 /// extensions can run inside WebView2 when `AreBrowserExtensionsEnabled` is enabled.
 const TAB_BROWSER_ARGS: &str = "--disable-component-update";
 
-fn tabs_profile_dir(app: &AppHandle, is_private: bool) -> Option<PathBuf> {
-    let folder = if is_private {
-        "incognito_profile"
+pub fn sanitize_space_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(32)
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "personal".to_string()
     } else {
-        "tabs_profile"
+        trimmed.to_string()
+    }
+}
+
+fn tabs_profile_dir(app: &AppHandle, is_private: bool, space_id: &str) -> Option<PathBuf> {
+    let base = app.path().app_local_data_dir().ok()?;
+    let dir = if is_private {
+        base.join("incognito_profile")
+    } else {
+        let safe_space = sanitize_space_id(space_id);
+        if safe_space == "personal" {
+            // Preserve existing user session directory for the default Space.
+            base.join("tabs_profile")
+        } else {
+            // Real per-Space cookie/storage isolation on Windows WebView2.
+            base.join("spaces").join(safe_space)
+        }
     };
-    let dir = app.path().app_local_data_dir().ok()?.join(folder);
     let _ = fs::create_dir_all(&dir);
     Some(dir)
 }
@@ -244,6 +267,7 @@ pub fn handle_window_resized(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_child_webview(
     app: &AppHandle,
     tab_id: &str,
@@ -251,6 +275,7 @@ fn spawn_child_webview(
     parsed_url: Url,
     bounds: ContentBounds,
     is_private: bool,
+    space_id: &str,
     zoom_level: f64,
     is_muted: bool,
 ) -> Result<(), String> {
@@ -258,19 +283,25 @@ fn spawn_child_webview(
         return Err("Main browser window is unavailable".to_string());
     };
 
-    let fingerprint_mode = {
+    let (fingerprint_mode, adblock_enabled, cookie_banner_auto_reject) = {
         let state = app.state::<AppState>();
         let guard = state
             .inner
             .lock()
             .map_err(|_| "State lock poisoned".to_string())?;
-        guard.store.settings.fingerprint_protection.clone()
+        (
+            guard.store.settings.fingerprint_protection.clone(),
+            guard.store.settings.adblock_enabled,
+            guard.store.settings.cookie_banner_auto_reject,
+        )
     };
 
+    let safe_space_id = sanitize_space_id(space_id);
     let nav_app = app.clone();
     let nav_tab_id = tab_id.to_string();
     let popup_app = app.clone();
     let popup_tab_id = tab_id.to_string();
+    let popup_space_id = safe_space_id.clone();
     let load_app = app.clone();
     let load_tab_id = tab_id.to_string();
     let title_app = app.clone();
@@ -285,12 +316,16 @@ fn spawn_child_webview(
         builder = builder.incognito(true);
     }
 
-    if let Some(profile_dir) = tabs_profile_dir(app, is_private) {
+    if let Some(profile_dir) = tabs_profile_dir(app, is_private, &safe_space_id) {
         builder = builder.data_directory(profile_dir);
     }
 
     if let Some(script) = build_fingerprint_init_script(&fingerprint_mode) {
         builder = builder.initialization_script(script);
+    }
+
+    if adblock_enabled && cookie_banner_auto_reject {
+        builder = builder.initialization_script(build_cookie_banner_init_script());
     }
 
     builder = builder
@@ -323,7 +358,7 @@ fn spawn_child_webview(
             true
         })
         .on_new_window(move |url, _features| {
-            // Route `target="_blank"` / `window.open()` safely into a new Diynosk tab.
+            // Route `target="_blank"` / `window.open()` safely into a new Dwok tab.
             if !is_safe_web_url(&url) {
                 return NewWindowResponse::Deny;
             }
@@ -350,9 +385,10 @@ fn spawn_child_webview(
 
             // Spawn on a worker thread to avoid blocking the WebView2 COM STA callback.
             let next_app = popup_app.clone();
+            let next_space = popup_space_id.clone();
             let target_url = url.to_string();
             std::thread::spawn(move || {
-                let _ = create_tab_impl(&next_app, Some(target_url), is_private);
+                let _ = create_tab_impl(&next_app, Some(target_url), is_private, Some(next_space));
             });
             NewWindowResponse::Deny
         })
@@ -499,8 +535,9 @@ pub fn create_tab_impl(
     app: &AppHandle,
     raw_url: Option<String>,
     is_private: bool,
+    space_id: Option<String>,
 ) -> Result<TabMeta, String> {
-    let (search_engine, https_upgrade, bounds) = {
+    let (search_engine, https_upgrade, default_space, bounds) = {
         let state = app.state::<AppState>();
         let guard = state
             .inner
@@ -509,10 +546,12 @@ pub fn create_tab_impl(
         (
             guard.store.settings.search_engine.clone(),
             guard.store.settings.https_upgrade,
+            guard.store.settings.active_space_id.clone(),
             guard.content_bounds,
         )
     };
 
+    let safe_space_id = sanitize_space_id(space_id.as_deref().unwrap_or(&default_space));
     let resolved = maybe_upgrade_https(
         resolve_omnibox_input(raw_url.as_deref().unwrap_or(NEWTAB_URL), &search_engine),
         https_upgrade,
@@ -553,6 +592,7 @@ pub fn create_tab_impl(
         is_muted: false,
         is_private,
         zoom_level: 1.0,
+        space_id: safe_space_id.clone(),
     };
 
     {
@@ -567,7 +607,17 @@ pub fn create_tab_impl(
 
     if !is_internal {
         let parsed = Url::parse(&resolved).map_err(|e| format!("Invalid URL: {e}"))?;
-        spawn_child_webview(app, &id, &webview_label, parsed, bounds, is_private, 1.0, false)?;
+        spawn_child_webview(
+            app,
+            &id,
+            &webview_label,
+            parsed,
+            bounds,
+            is_private,
+            &safe_space_id,
+            1.0,
+            false,
+        )?;
     }
 
     sync_webview_visibility(app);
@@ -576,7 +626,17 @@ pub fn create_tab_impl(
 }
 
 pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Result<(), String> {
-    let (search_engine, https_upgrade, bounds, existing_label, was_internal, is_private, zoom_level, is_muted) = {
+    let (
+        search_engine,
+        https_upgrade,
+        bounds,
+        existing_label,
+        was_internal,
+        is_private,
+        space_id,
+        zoom_level,
+        is_muted,
+    ) = {
         let state = app.state::<AppState>();
         let guard = state
             .inner
@@ -592,6 +652,7 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
             tab.webview_label.clone(),
             tab.is_internal,
             tab.is_private,
+            tab.space_id.clone(),
             tab.zoom_level,
             tab.is_muted,
         )
@@ -653,6 +714,7 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
             parsed,
             bounds,
             is_private,
+            &space_id,
             zoom_level,
             is_muted,
         )?;
@@ -693,6 +755,20 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
             }
         }
 
+        if !removed.is_private && removed.url != NEWTAB_URL {
+            if let Ok(parsed) = Url::parse(&removed.url) {
+                let closed_origin = parsed.origin().ascii_serialization();
+                let still_open = guard.tabs.iter().any(|t| {
+                    Url::parse(&t.url)
+                        .map(|u| u.origin().ascii_serialization() == closed_origin)
+                        .unwrap_or(false)
+                });
+                if !still_open && !closed_origin.is_empty() && closed_origin != "null" {
+                    guard.session_permissions.remove(&closed_origin);
+                }
+            }
+        }
+
         if guard.active_tab_id.as_deref() == Some(tab_id) {
             if guard.tabs.is_empty() {
                 guard.active_tab_id = None;
@@ -709,7 +785,7 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     }
 
     if need_fallback {
-        let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()), false);
+        let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()), false, None);
         return Ok(());
     }
 
@@ -739,7 +815,7 @@ pub fn restore_closed_tab_impl(
     let Some(entry) = next else {
         return Ok(None);
     };
-    let tab = create_tab_impl(app, Some(entry.url), entry.is_private)?;
+    let tab = create_tab_impl(app, Some(entry.url), entry.is_private, None)?;
     Ok(Some(tab))
 }
 

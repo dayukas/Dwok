@@ -10,6 +10,14 @@ export type BrowserTheme =
 export type TabLayoutMode = 'topbar' | 'sidebar';
 export type FingerprintMode = 'off' | 'standard' | 'strict';
 export type PermissionDecision = 'deny' | 'ask' | 'allow';
+export type SitePermissionKind =
+  | 'camera'
+  | 'microphone'
+  | 'location'
+  | 'notifications'
+  | 'clipboard'
+  | 'screen';
+export type PermissionRememberMode = 'session' | 'always' | 'once';
 export type StartupBehavior = 'newtab' | 'restore' | 'homepage';
 export type ClearTimeRange = 'hour' | 'day' | 'week' | 'all';
 export type ReaderTheme = 'auto' | 'dark' | 'sepia' | 'light';
@@ -36,6 +44,7 @@ export type SettingsSection =
   | 'performance'
   | 'downloads'
   | 'accessibility'
+  | 'shortcuts'
   | 'profiles'
   | 'about';
 
@@ -75,6 +84,21 @@ export interface TabMeta {
   zoomLevel: number;
   groupId?: string | null;
   isSleeping?: boolean;
+  spaceId?: string;
+}
+
+export interface BrowserSpace {
+  id: string;
+  name: string;
+  color: string;
+  description?: string;
+}
+
+export interface WebPanelItem {
+  id: string;
+  title: string;
+  url: string;
+  kind: 'notes' | 'url';
 }
 
 export interface ClosedTabEntry {
@@ -98,6 +122,15 @@ export interface SitePermissionRule {
   microphone: PermissionDecision;
   location: PermissionDecision;
   notifications: PermissionDecision;
+  clipboard?: PermissionDecision;
+  screen?: PermissionDecision;
+}
+
+export interface PermissionRequestEvent {
+  id: string;
+  tabId: string;
+  origin: string;
+  kind: SitePermissionKind;
 }
 
 export interface SiteRule {
@@ -348,6 +381,12 @@ export interface BrowserSettings {
   globalPrivacyControl?: boolean;
   passwordAutofillEnabled?: boolean;
   vaultAutoLockMinutes?: number;
+  activeSpaceId?: string;
+  sidebarCollapsed?: boolean;
+  memorySaverIdleMinutes?: number;
+  cookieBannerAutoReject?: boolean;
+  webPanels?: WebPanelItem[];
+  customShortcuts?: Partial<Record<ShortcutAction, string>>;
   appearance?: AppearanceConfig;
   customThemes?: CustomThemePreset[];
 }
@@ -414,7 +453,8 @@ export type ShortcutAction =
   | 'toggle-fullscreen'
   | 'open-shortcuts'
   | 'open-profile'
-  | 'open-menu';
+  | 'open-menu'
+  | 'toggle-panel';
 
 export interface BootstrapPayload {
   version: string;

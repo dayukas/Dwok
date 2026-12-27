@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,6 +18,9 @@ pub struct RuntimeState {
     pub content_bounds: ContentBounds,
     pub max_button_rect: Option<ButtonRect>,
     pub overlay_open: bool,
+    /// Ephemeral per-origin permission decisions ("Until I close this site").
+    /// Never written to disk; automatically cleared when the last tab for an origin closes.
+    pub session_permissions: HashMap<String, HashMap<String, String>>,
 }
 
 pub struct AppState {
@@ -42,6 +46,7 @@ impl AppState {
                 content_bounds: ContentBounds::default(),
                 max_button_rect: None,
                 overlay_open: false,
+                session_permissions: HashMap::new(),
             }),
             adblock,
         }

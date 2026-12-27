@@ -8,7 +8,10 @@ import {
   ContentBounds,
   DownloadItem,
   NEWTAB_URL,
+  PermissionRememberMode,
+  PermissionRequestEvent,
   ShortcutAction,
+  SitePermissionKind,
   SitePermissionRule,
   TabMeta,
   UpdateCheckState,
@@ -56,8 +59,12 @@ export async function tauriListen<T>(
 
 export const desktopBridge = {
   getBootstrapState: () => tauriInvoke<BootstrapPayload>('get_bootstrap_state'),
-  createTab: (url?: string, isPrivate?: boolean) =>
-    tauriInvoke<TabMeta>('create_tab', { url: url ?? NEWTAB_URL, isPrivate: Boolean(isPrivate) }),
+  createTab: (url?: string, isPrivate?: boolean, spaceId?: string) =>
+    tauriInvoke<TabMeta>('create_tab', {
+      url: url ?? NEWTAB_URL,
+      isPrivate: Boolean(isPrivate),
+      spaceId: spaceId ?? 'personal',
+    }),
   closeTab: (tabId: string) => tauriInvoke<void>('close_tab', { tabId }),
   restoreClosedTab: (index?: number) =>
     tauriInvoke<TabMeta | null>('restore_closed_tab', { index }),
@@ -96,6 +103,20 @@ export const desktopBridge = {
   }) => tauriInvoke<BrowserStore>('clear_browsing_data', options),
   updateSitePermission: (rule: SitePermissionRule) =>
     tauriInvoke<BrowserStore>('update_site_permission', { rule }),
+  removeSitePermission: (origin: string) =>
+    tauriInvoke<BrowserStore>('remove_site_permission', { origin }),
+  resolvePermissionRequest: (
+    origin: string,
+    kind: SitePermissionKind,
+    allow: boolean,
+    remember: PermissionRememberMode
+  ) =>
+    tauriInvoke<BrowserStore>('resolve_permission_request', {
+      origin,
+      kind,
+      allow,
+      remember,
+    }),
   savePinnedSite: (title: string, url: string, accent: string) =>
     tauriInvoke<BrowserStore>('save_pinned_site', { title, url, accent }),
   removePinnedSite: (id: string) => tauriInvoke<BrowserStore>('remove_pinned_site', { id }),
@@ -157,6 +178,8 @@ export const desktopBridge = {
     tauriListen<{ action: ShortcutAction }>('diynosk://shortcut', handler),
   subscribeMaxButtonHover: (handler: (hovered: boolean) => void) =>
     tauriListen<boolean>('diynosk://max-btn-hover', handler),
+  subscribePermissionRequest: (handler: (req: PermissionRequestEvent) => void) =>
+    tauriListen<PermissionRequestEvent>('diynosk://permission-requested', handler),
 };
 
 export async function checkForAppUpdates(): Promise<UpdateCheckState> {
