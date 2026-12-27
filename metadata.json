@@ -1,0 +1,6 @@
+{
+  "name": "Diynosk",
+  "description": "Diynosk is a web browser built on a Rust engine for maximum speed, parallel layout, and memory-safe security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
