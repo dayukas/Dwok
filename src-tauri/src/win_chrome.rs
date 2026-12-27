@@ -1,7 +1,3 @@
-use tauri::AppHandle;
-
-use crate::models::ButtonRect;
-
 #[cfg(windows)]
 mod imp {
     use std::sync::{Mutex, OnceLock};

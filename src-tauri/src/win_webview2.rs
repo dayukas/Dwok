@@ -1,5 +1,3 @@
-use tauri::{AppHandle, Webview};
-
 /// `RustChrome` / `obscura`-inspired pre-parse anti-fingerprinting script injected
 /// exclusively into external child webviews when fingerprint protection is enabled.
 pub fn build_fingerprint_init_script(mode: &str) -> Option<&'static str> {

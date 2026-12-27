@@ -2,6 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use adblock::engine::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
+use adblock::request::Request;
 use url::Url;
 
 /// Compact built-in tracker and advertising host list compiled into Brave's
@@ -152,7 +153,10 @@ impl AdblockRuntime {
             return None;
         }
 
-        let result = engine.check_network_urls(url, source_url, request_type);
+        let Ok(request) = Request::new(url, source_url, request_type) else {
+            return None;
+        };
+        let result = engine.check_network_request(&request);
         if result.matched && result.exception.is_none() {
             let label = Url::parse(url)
                 .ok()
