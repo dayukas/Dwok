@@ -46,6 +46,24 @@ fn default_space_id() -> String {
     "personal".to_string()
 }
 
+fn default_startup_behavior() -> String {
+    "restore".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTabEntry {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub is_pinned: bool,
+    #[serde(default = "default_space_id")]
+    pub space_id: String,
+    #[serde(default = "default_zoom")]
+    pub zoom_level: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabMeta {
@@ -225,6 +243,20 @@ pub struct BrowserSettings {
     pub active_space_id: String,
     #[serde(default = "default_true")]
     pub cookie_banner_auto_reject: bool,
+    #[serde(default = "default_startup_behavior")]
+    pub startup_behavior: String,
+    #[serde(default = "default_true")]
+    pub close_window_on_last_tab: bool,
+    #[serde(default)]
+    pub forgetful_browsing: bool,
+    #[serde(default)]
+    pub forgetful_hosts: Vec<String>,
+    #[serde(default = "default_true")]
+    pub de_amp_enabled: bool,
+    #[serde(default)]
+    pub speedreader_auto_enabled: bool,
+    #[serde(default)]
+    pub speedreader_excluded_hosts: Vec<String>,
 }
 
 impl Default for BrowserSettings {
@@ -245,6 +277,13 @@ impl Default for BrowserSettings {
             extension_developer_mode: false,
             active_space_id: default_space_id(),
             cookie_banner_auto_reject: true,
+            startup_behavior: default_startup_behavior(),
+            close_window_on_last_tab: true,
+            forgetful_browsing: false,
+            forgetful_hosts: Vec::new(),
+            de_amp_enabled: true,
+            speedreader_auto_enabled: false,
+            speedreader_excluded_hosts: Vec::new(),
         }
     }
 }
@@ -261,74 +300,24 @@ pub struct BrowserStore {
     pub site_permissions: Vec<SitePermissionRule>,
     #[serde(default)]
     pub extensions: Vec<BrowserExtension>,
+    #[serde(default)]
+    pub session_tabs: Vec<SessionTabEntry>,
+    #[serde(default)]
+    pub session_active_index: Option<usize>,
 }
 
 impl Default for BrowserStore {
     fn default() -> Self {
         Self {
-            bookmarks: vec![
-                Bookmark {
-                    id: "bm-rust".to_string(),
-                    title: "Rust Language".to_string(),
-                    url: "https://www.rust-lang.org/".to_string(),
-                    created_at: 1735200000000,
-                },
-                Bookmark {
-                    id: "bm-tauri".to_string(),
-                    title: "Tauri v2 Docs".to_string(),
-                    url: "https://v2.tauri.app/".to_string(),
-                    created_at: 1735200001000,
-                },
-                Bookmark {
-                    id: "bm-mdn".to_string(),
-                    title: "MDN Web Docs".to_string(),
-                    url: "https://developer.mozilla.org/".to_string(),
-                    created_at: 1735200002000,
-                },
-            ],
+            bookmarks: Vec::new(),
             history: Vec::new(),
-            pinned_sites: vec![
-                PinnedSite {
-                    id: "pin-github".to_string(),
-                    title: "GitHub".to_string(),
-                    url: "https://github.com/".to_string(),
-                    accent: "#6E7681".to_string(),
-                },
-                PinnedSite {
-                    id: "pin-rust".to_string(),
-                    title: "Rust".to_string(),
-                    url: "https://www.rust-lang.org/".to_string(),
-                    accent: "#D9531E".to_string(),
-                },
-                PinnedSite {
-                    id: "pin-tauri".to_string(),
-                    title: "Tauri".to_string(),
-                    url: "https://v2.tauri.app/".to_string(),
-                    accent: "#24C8DB".to_string(),
-                },
-                PinnedSite {
-                    id: "pin-mdn".to_string(),
-                    title: "MDN Docs".to_string(),
-                    url: "https://developer.mozilla.org/".to_string(),
-                    accent: "#3B82F6".to_string(),
-                },
-                PinnedSite {
-                    id: "pin-crates".to_string(),
-                    title: "Crates.io".to_string(),
-                    url: "https://crates.io/".to_string(),
-                    accent: "#F59E0B".to_string(),
-                },
-                PinnedSite {
-                    id: "pin-wiki".to_string(),
-                    title: "Wikipedia".to_string(),
-                    url: "https://www.wikipedia.org/".to_string(),
-                    accent: "#8B5CF6".to_string(),
-                },
-            ],
+            pinned_sites: Vec::new(),
             settings: BrowserSettings::default(),
             total_blocked: 0,
             site_permissions: Vec::new(),
             extensions: Vec::new(),
+            session_tabs: Vec::new(),
+            session_active_index: None,
         }
     }
 }

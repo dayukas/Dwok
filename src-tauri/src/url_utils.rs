@@ -113,8 +113,7 @@ pub fn favicon_url_for(url: &Url) -> Option<String> {
         return None;
     }
     let host = url.host_str()?;
-    let scheme = url.scheme();
-    Some(format!("{scheme}://{host}/favicon.ico"))
+    Some(format!("https://www.google.com/s2/favicons?domain={host}&sz=64"))
 }
 
 #[cfg(test)]

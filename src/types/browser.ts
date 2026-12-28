@@ -108,6 +108,17 @@ export interface ClosedTabEntry {
   closedAt: number;
 }
 
+export interface SavedSession {
+  id: string;
+  name: string;
+  createdAt: number;
+  tabs: Array<{
+    title: string;
+    url: string;
+    spaceId?: string;
+  }>;
+}
+
 export interface BlockedRequestLog {
   id: string;
   tabId: string;
@@ -389,6 +400,12 @@ export interface BrowserSettings {
   customShortcuts?: Partial<Record<ShortcutAction, string>>;
   appearance?: AppearanceConfig;
   customThemes?: CustomThemePreset[];
+  closeWindowOnLastTab?: boolean;
+  forgetfulBrowsing?: boolean;
+  forgetfulHosts?: string[];
+  deAmpEnabled?: boolean;
+  speedreaderAutoEnabled?: boolean;
+  speedreaderExcludedHosts?: string[];
 }
 
 export interface BrowserStore {
@@ -475,7 +492,7 @@ export interface UpdateCheckState {
 
 export interface OmniboxSuggestion {
   id: string;
-  kind: 'tab' | 'bookmark' | 'history' | 'url' | 'search' | 'bang';
+  kind: 'tab' | 'bookmark' | 'history' | 'url' | 'search' | 'bang' | 'calc';
   title: string;
   subtitle: string;
   url: string;

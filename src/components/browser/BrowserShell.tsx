@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WifiOff } from 'lucide-react';
 import {
   BlockedRequestLog,
   BrowserExtensionItem,
@@ -12,6 +13,7 @@ import {
   NEWTAB_URL,
   PageExportFormat,
   ReaderPrefs,
+  SavedSession,
   SettingsSection,
   ShortcutAction,
   SitePermissionRule,
@@ -30,6 +32,7 @@ import {
 } from '../../lib/browserBridge';
 import {
   fetchGmailInboxSnapshot,
+  formatGoogleAuthError,
   getGoogleAccessToken,
   GmailInboxSnapshot,
   initGoogleAuth,
@@ -48,24 +51,36 @@ import {
 } from '../../utils/bookmarksCodec';
 import {
   APP_VERSION,
+  buildSettingsBackupPayload,
   clampZoom,
   closeOtherTabs,
+  closeTabsToLeft,
   closeTabsToRight,
+  collectUniqueBookmarkableTabs,
   countFindMatches,
   createDefaultStore,
   cycleTabId,
   DEFAULT_SPACES,
   DEFAULT_WEB_PANELS,
   filterCutoffForTimeRange,
+  findDuplicateTabIds,
+  formatAllTabUrls,
+  formatMarkdownLink,
   getPreviewPageContent,
   LEGACY_SEED_CLEAN_KEY,
   reorderBookmarks,
   reorderTabs,
   resolveSiteRule,
+  sanitizeRestoredSession,
+  sanitizeSavedSessions,
+  sanitizeSettingsBackup,
   sanitizeSpaceId,
+  SAVED_SESSIONS_KEY,
+  sortTabsByDomain,
   sortTabsPinnedFirst,
   stepZoom,
   stripLegacySeedData,
+  toggleHostInList,
   WEB_PREVIEW_SESSION_KEY,
   WEB_PREVIEW_STORAGE_KEY,
 } from '../../utils/browserState';
@@ -103,9 +118,11 @@ import {
   VaultStatus,
 } from '../../utils/passwordVault';
 import {
+  deAmpUrl,
   formatOmniboxDisplay,
   getCleanUrl,
   getDisplayHost,
+  isLikelyArticleUrl,
   isPrivateOrMetadataHost,
   resolveOmniboxInput,
   resolveSearchBang,
@@ -116,11 +133,14 @@ import { applyAppearanceToDocument } from '../../utils/themes';
 import { BookmarkBarMenuState } from './BookmarkEditorPopover';
 import { BrowserDrawer } from './BrowserDrawer';
 import { ClearDataModal, ClearDataPayload } from './ClearDataModal';
+import { DwokLogo } from './DiynoskLogo';
 import { DownloadsView } from './DownloadsView';
 import { FindInPageBar } from './FindInPageBar';
 import { ActivePopover, OmniboxBar, PopoverAnchor } from './OmniboxBar';
 import { OmniboxPopovers } from './OmniboxPopovers';
 import { PeekOverlay } from './PeekOverlay';
+import { QrCodeModal } from './QrCodeModal';
+import { SessionsModal } from './SessionsModal';
 import { SettingsView } from './SettingsView';
 import { TabContextMenu, TabContextMenuState } from './TabContextMenu';
 import { TabSearchModal } from './TabSearchModal';
@@ -208,22 +228,15 @@ function loadInitialPreviewSession(store: BrowserStore): {
   tabs: TabMeta[];
   activeTabId: string | null;
   groups: TabGroup[];
+  activeSpaceId?: string | null;
 } {
   if (store.settings.startupBehavior === 'restore') {
     try {
       const raw = window.localStorage.getItem(WEB_PREVIEW_SESSION_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as {
-          tabs?: TabMeta[];
-          activeTabId?: string | null;
-          groups?: TabGroup[];
-        };
-        if (Array.isArray(parsed.tabs) && parsed.tabs.length > 0) {
-          return {
-            tabs: parsed.tabs.filter((t) => !t.isPrivate),
-            activeTabId: parsed.activeTabId ?? parsed.tabs[0].id,
-            groups: Array.isArray(parsed.groups) ? parsed.groups : [],
-          };
+        const sanitized = sanitizeRestoredSession(JSON.parse(raw));
+        if (sanitized && sanitized.tabs.length > 0) {
+          return sanitized;
         }
       }
     } catch {
@@ -272,7 +285,24 @@ export function BrowserShell() {
   const [tabs, setTabs] = useState<TabMeta[]>(initialSession.tabs);
   const [groups, setGroups] = useState<TabGroup[]>(initialSession.groups);
   const [activeTabId, setActiveTabId] = useState<string | null>(initialSession.activeTabId);
+
+  useEffect(() => {
+    if (isDesktop || !initialSession.activeSpaceId) return;
+    setStore((prev) =>
+      prev.settings.activeSpaceId === initialSession.activeSpaceId
+        ? prev
+        : {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              activeSpaceId: initialSession.activeSpaceId!,
+            },
+          }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [splitTabId, setSplitTabId] = useState<string | null>(null);
+  const [windowClosed, setWindowClosed] = useState(false);
   const [recentlyClosed, setRecentlyClosed] = useState<ClosedTabEntry[]>([]);
   const [blockedLogs, setBlockedLogs] = useState<BlockedRequestLog[]>([]);
   const [downloads, setDownloads] = useState<DownloadItem[]>(() =>
@@ -298,6 +328,22 @@ export function BrowserShell() {
   const [clearDataOpen, setClearDataOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [findMatchCase, setFindMatchCase] = useState(false);
+  const [findWholeWord, setFindWholeWord] = useState(false);
+  const [findActiveIndex, setFindActiveIndex] = useState(0);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [savedSessions, setSavedSessions] = useState<SavedSession[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(SAVED_SESSIONS_KEY);
+      return raw ? sanitizeSavedSessions(JSON.parse(raw)) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [autoReloadMap, setAutoReloadMap] = useState<Record<string, number>>({});
   const [readerMode, setReaderMode] = useState(false);
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>({
     theme: 'auto',
@@ -310,11 +356,31 @@ export function BrowserShell() {
     () => DEFAULT_WEB_PANELS[0]?.id ?? null
   );
   const [peekUrl, setPeekUrl] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
   const lastActiveAtRef = useRef<Record<string, number>>({});
   const [addressValue, setAddressValue] = useState('');
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
   const [maxButtonHovered, setMaxButtonHovered] = useState(false);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_SESSIONS_KEY, JSON.stringify(savedSessions));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [savedSessions]);
   const [navStacks, setNavStacks] = useState<Record<string, PreviewNavStack>>(() => {
     const init: Record<string, PreviewNavStack> = {};
     for (const tab of initialSession.tabs) {
@@ -363,19 +429,24 @@ export function BrowserShell() {
     }
   }, [isDesktop, store]);
 
-  // Persist preview session tabs/groups for "Continue where you left off"
+  // Persist preview session tabs/groups/activeSpaceId for "Continue where you left off"
   useEffect(() => {
-    if (isDesktop) return;
+    if (isDesktop || windowClosed) return;
     try {
       const nonPrivate = tabs.filter((t) => !t.isPrivate);
       window.localStorage.setItem(
         WEB_PREVIEW_SESSION_KEY,
-        JSON.stringify({ tabs: nonPrivate, activeTabId, groups })
+        JSON.stringify({
+          tabs: nonPrivate,
+          activeTabId,
+          groups,
+          activeSpaceId: sanitizeSpaceId(store.settings.activeSpaceId),
+        })
       );
     } catch {
       // Ignore storage quota issues
     }
-  }, [isDesktop, tabs, activeTabId, groups]);
+  }, [isDesktop, windowClosed, tabs, activeTabId, groups, store.settings.activeSpaceId]);
 
   // Persist preview downloads history to localStorage
   useEffect(() => {
@@ -642,8 +713,22 @@ export function BrowserShell() {
       page.subtitle,
       ...page.sections.flatMap((s) => [s.heading, s.body]),
     ].join(' ');
-    return countFindMatches(fullText, findQuery);
-  }, [findOpen, findQuery, activeTab, isDesktop]);
+    return countFindMatches(fullText, findQuery, {
+      matchCase: findMatchCase,
+      wholeWord: findWholeWord,
+    });
+  }, [findOpen, findQuery, findMatchCase, findWholeWord, activeTab, isDesktop]);
+
+  useEffect(() => {
+    setFindActiveIndex(0);
+  }, [findQuery, findMatchCase, findWholeWord, activeTab?.id]);
+
+  const duplicateTabIds = useMemo(
+    () => findDuplicateTabIds(tabs, activeTabId),
+    [tabs, activeTabId]
+  );
+
+  const hasAnyMutedTabs = useMemo(() => tabs.some((t) => t.isMuted), [tabs]);
 
   const previewStack = activeTab ? navStacks[activeTab.id] : undefined;
   const canGoBack = isDesktop
@@ -724,8 +809,12 @@ export function BrowserShell() {
             store.settings.searchEngine,
             effectiveHttpsUpgrade
           );
-      const { url: resolved, strippedCount } = stripTrackingParams(
+      const { url: deAmped, rewritten: wasDeAmped } = deAmpUrl(
         resolvedRaw,
+        store.settings.deAmpEnabled !== false
+      );
+      const { url: resolved, strippedCount } = stripTrackingParams(
+        deAmped,
         store.settings.stripTrackingParams !== false
       );
 
@@ -807,10 +896,28 @@ export function BrowserShell() {
           };
         });
 
-        if (strippedCount > 0) {
+        if (wasDeAmped && strippedCount > 0) {
+          setNotice(
+            `Opened direct URL and stripped ${strippedCount} tracking parameter${strippedCount === 1 ? '' : 's'}`
+          );
+        } else if (wasDeAmped) {
+          setNotice('Opened direct page (bypassed AMP wrapper)');
+        } else if (strippedCount > 0) {
           setNotice(
             `Stripped ${strippedCount} tracking parameter${strippedCount === 1 ? '' : 's'}`
           );
+        }
+
+        const targetHost = normalizeHost(resolved);
+        const speedreaderExcluded = (store.settings.speedreaderExcludedHosts ?? []).includes(
+          targetHost
+        );
+        if (
+          store.settings.speedreaderAutoEnabled &&
+          !speedreaderExcluded &&
+          isLikelyArticleUrl(resolved)
+        ) {
+          setReaderMode(true);
         }
 
         setStore((prev) => {
@@ -857,6 +964,9 @@ export function BrowserShell() {
       store.settings.customSearchShortcuts,
       store.settings.siteRules,
       store.settings.blockPrivateNetworks,
+      store.settings.deAmpEnabled,
+      store.settings.speedreaderAutoEnabled,
+      store.settings.speedreaderExcludedHosts,
     ]
   );
 
@@ -887,6 +997,51 @@ export function BrowserShell() {
           );
         }
         const next = prev.filter((t) => t.id !== tabId);
+
+        // Forgetful Browsing: clear site permissions & history when closing the last tab for a host.
+        if (!removed.isPrivate && !removed.isInternal) {
+          const closedHost = normalizeHost(removed.url);
+          const closedOrigin = (() => {
+            try {
+              return new URL(removed.url).origin;
+            } catch {
+              return '';
+            }
+          })();
+          const hasSameHostOpen = next.some(
+            (t) => !t.isInternal && normalizeHost(t.url) === closedHost
+          );
+          const shouldForget =
+            closedHost &&
+            !hasSameHostOpen &&
+            (Boolean(store.settings.forgetfulBrowsing) ||
+              (store.settings.forgetfulHosts ?? []).includes(closedHost));
+          if (shouldForget) {
+            setStore((prevStore) => ({
+              ...prevStore,
+              history: prevStore.history.filter(
+                (h) => normalizeHost(h.url) !== closedHost
+              ),
+              sitePermissions: prevStore.sitePermissions.filter(
+                (rule) => rule.origin !== closedOrigin
+              ),
+            }));
+            setNotice(`Forgot site data for ${closedHost}`);
+          }
+        }
+
+        // Brave behavior: closing the last tab exits the window cleanly instead of spawning a blank tab.
+        if (next.length === 0 && store.settings.closeWindowOnLastTab !== false) {
+          setActiveTabId(null);
+          setWindowClosed(true);
+          try {
+            window.localStorage.removeItem(WEB_PREVIEW_SESSION_KEY);
+          } catch {
+            // Ignore storage errors
+          }
+          return [];
+        }
+
         const nextSpaceTabs = next.filter(
           (t) => sanitizeSpaceId(t.spaceId) === activeSpaceId
         );
@@ -906,7 +1061,15 @@ export function BrowserShell() {
         return next;
       });
     },
-    [isDesktop, activeTabId, activeSpaceId, splitTabId]
+    [
+      isDesktop,
+      activeTabId,
+      activeSpaceId,
+      splitTabId,
+      store.settings.closeWindowOnLastTab,
+      store.settings.forgetfulBrowsing,
+      store.settings.forgetfulHosts,
+    ]
   );
 
   const handleRestoreClosedTab = useCallback(
@@ -1070,6 +1233,234 @@ export function BrowserShell() {
     );
   }, []);
 
+  const handleRenameGroup = useCallback((groupId: string, name: string) => {
+    const cleaned = name.trim().slice(0, 40);
+    if (!cleaned) return;
+    setGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, name: cleaned } : g))
+    );
+    setNotice(`Renamed group to "${cleaned}"`);
+  }, []);
+
+  const handleRecolorGroup = useCallback((groupId: string, color: TabGroupColor) => {
+    setGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, color } : g))
+    );
+  }, []);
+
+  const handleUngroupAll = useCallback((groupId: string) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.groupId === groupId ? { ...t, groupId: null } : t))
+    );
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
+    setNotice('Ungrouped all tabs');
+  }, []);
+
+  const handleMuteOtherTabs = useCallback(
+    (keepTabId: string) => {
+      if (isDesktop) {
+        tabs.forEach((t) => {
+          if (t.id !== keepTabId && !t.isMuted && !t.isInternal) {
+            desktopBridge.toggleMuteTab(t.id).catch(() => {});
+          }
+        });
+      }
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === keepTabId || t.isInternal ? t : { ...t, isMuted: true }
+        )
+      );
+      setNotice('Muted other tabs');
+    },
+    [isDesktop, tabs]
+  );
+
+  const handleUnmuteAllTabs = useCallback(() => {
+    if (isDesktop) {
+      tabs.forEach((t) => {
+        if (t.isMuted) {
+          desktopBridge.toggleMuteTab(t.id).catch(() => {});
+        }
+      });
+    }
+    setTabs((prev) => prev.map((t) => (t.isMuted ? { ...t, isMuted: false } : t)));
+    setNotice('Unmuted all tabs');
+  }, [isDesktop, tabs]);
+
+  const handleCloseDuplicateTabs = useCallback(() => {
+    const dupes = findDuplicateTabIds(tabs, activeTabId);
+    if (dupes.length === 0) return;
+    if (isDesktop) {
+      dupes.forEach((id) => desktopBridge.closeTab(id).catch(() => {}));
+      setNotice(`Closed ${dupes.length} duplicate ${dupes.length === 1 ? 'tab' : 'tabs'}`);
+      return;
+    }
+    const dupeSet = new Set(dupes);
+    setTabs((prev) => prev.filter((t) => !dupeSet.has(t.id)));
+    if (splitTabId && dupeSet.has(splitTabId)) {
+      setSplitTabId(null);
+    }
+    setNotice(`Closed ${dupes.length} duplicate ${dupes.length === 1 ? 'tab' : 'tabs'}`);
+  }, [tabs, activeTabId, isDesktop, splitTabId]);
+
+  const handleCopyAllTabUrls = useCallback(() => {
+    const formatted = formatAllTabUrls(tabs, getCleanUrl);
+    if (!formatted) {
+      setNotice('No open web tabs to copy');
+      return;
+    }
+    navigator.clipboard?.writeText(formatted).catch(() => {});
+    const count = formatted.split('\n').length;
+    setNotice(`Copied ${count} tab ${count === 1 ? 'URL' : 'URLs'}`);
+  }, [tabs]);
+
+  const handleSaveSession = useCallback(
+    (name: string) => {
+      const webTabs = tabs
+        .filter((t) => !t.isInternal && !t.isPrivate && /^https?:\/\//i.test(t.url))
+        .map((t) => ({
+          title: t.title,
+          url: t.url,
+          spaceId: sanitizeSpaceId(t.spaceId),
+        }));
+      if (webTabs.length === 0) return;
+      const entry: SavedSession = {
+        id: `sess-${Date.now()}`,
+        name: name.trim().slice(0, 60) || `Session ${savedSessions.length + 1}`,
+        createdAt: Date.now(),
+        tabs: webTabs,
+      };
+      setSavedSessions((prev) => [entry, ...prev].slice(0, 30));
+      setNotice(
+        `Saved session "${entry.name}" (${webTabs.length} ${webTabs.length === 1 ? 'tab' : 'tabs'})`
+      );
+    },
+    [tabs, savedSessions.length]
+  );
+
+  const handleRestoreSession = useCallback(
+    (session: SavedSession, replaceCurrent: boolean) => {
+      if (session.tabs.length === 0) return;
+      if (isDesktop) {
+        session.tabs.forEach((t) => {
+          desktopBridge
+            .createTab(t.url, false, sanitizeSpaceId(t.spaceId ?? activeSpaceId))
+            .catch(() => {});
+        });
+        setSessionsOpen(false);
+        setNotice(`Opened session "${session.name}"`);
+        return;
+      }
+      const created = session.tabs.map((t) => {
+        const next = createPreviewTab(t.url, false, sanitizeSpaceId(t.spaceId ?? activeSpaceId));
+        next.title = t.title || getDisplayHost(t.url);
+        return next;
+      });
+      setNavStacks((prev) => {
+        const nextStacks = replaceCurrent ? {} : { ...prev };
+        created.forEach((c) => {
+          nextStacks[c.id] = { entries: [c.url], index: 0 };
+        });
+        return nextStacks;
+      });
+      if (replaceCurrent) {
+        setTabs(created);
+        setSplitTabId(null);
+      } else {
+        setTabs((prev) => [...prev, ...created]);
+      }
+      setActiveTabId(created[0].id);
+      const nextSpaceId = sanitizeSpaceId(created[0].spaceId);
+      setStore((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, activeSpaceId: nextSpaceId },
+      }));
+      setSessionsOpen(false);
+      setNotice(
+        `Restored "${session.name}" (${created.length} ${created.length === 1 ? 'tab' : 'tabs'})`
+      );
+    },
+    [isDesktop, activeSpaceId]
+  );
+
+  const handleDeleteSession = useCallback((id: string) => {
+    setSavedSessions((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const handleCloseGroup = useCallback(
+    (groupId: string) => {
+      const targets = tabs.filter((t) => t.groupId === groupId && !t.isPinned);
+      if (targets.length === 0) return;
+      if (isDesktop) {
+        targets.forEach((t) => desktopBridge.closeTab(t.id).catch(() => {}));
+        setGroups((prev) => prev.filter((g) => g.id !== groupId));
+        return;
+      }
+      const targetIds = new Set(targets.map((t) => t.id));
+      const closedEntries: ClosedTabEntry[] = targets
+        .filter((t) => !t.isInternal && !t.isPrivate)
+        .map((t) => ({
+          title: t.title,
+          url: t.url,
+          isPrivate: t.isPrivate,
+          closedAt: Date.now(),
+        }));
+      if (closedEntries.length > 0) {
+        setRecentlyClosed((prev) => [...closedEntries, ...prev].slice(0, 20));
+      }
+      if (splitTabId && targetIds.has(splitTabId)) {
+        setSplitTabId(null);
+      }
+      setGroups((prev) => prev.filter((g) => g.id !== groupId));
+      setTabs((prev) => {
+        const next = prev.filter((t) => !targetIds.has(t.id));
+        if (next.length === 0 && store.settings.closeWindowOnLastTab !== false) {
+          setActiveTabId(null);
+          setWindowClosed(true);
+          try {
+            window.localStorage.removeItem(WEB_PREVIEW_SESSION_KEY);
+          } catch {
+            // Ignore storage errors
+          }
+          return [];
+        }
+        const nextSpaceTabs = next.filter(
+          (t) => sanitizeSpaceId(t.spaceId) === activeSpaceId
+        );
+        if (nextSpaceTabs.length === 0) {
+          const fallback = createPreviewTab(NEWTAB_URL, false, activeSpaceId);
+          setActiveTabId(fallback.id);
+          setNavStacks((stacks) => ({
+            ...stacks,
+            [fallback.id]: { entries: [NEWTAB_URL], index: 0 },
+          }));
+          return [...next, fallback];
+        }
+        if (activeTabId && targetIds.has(activeTabId)) {
+          setActiveTabId(nextSpaceTabs[0].id);
+        }
+        return next;
+      });
+      setNotice(`Closed ${targets.length} tab${targets.length === 1 ? '' : 's'} in group`);
+    },
+    [activeSpaceId, activeTabId, isDesktop, splitTabId, store.settings.closeWindowOnLastTab, tabs]
+  );
+
+  const handleMoveTabToSpace = useCallback(
+    (tabId: string, spaceId: string) => {
+      const safeSpace = sanitizeSpaceId(spaceId);
+      setTabs((prev) =>
+        prev.map((t) => (t.id === tabId ? { ...t, spaceId: safeSpace } : t))
+      );
+      if (tabId === splitTabId && safeSpace !== activeSpaceId) {
+        setSplitTabId(null);
+      }
+      const spaceLabel = spaces.find((s) => s.id === safeSpace)?.name ?? safeSpace;
+      setNotice(`Moved tab to ${spaceLabel}`);
+    },
+    [activeSpaceId, spaces, splitTabId]
+  );
+
   const handleCloseOtherTabs = useCallback(
     (keepTabId: string) => {
       if (isDesktop) {
@@ -1082,6 +1473,28 @@ export function BrowserShell() {
       setActiveTabId(keepTabId);
     },
     [isDesktop, tabs]
+  );
+
+  const handleCloseTabsToLeft = useCallback(
+    (pivotTabId: string) => {
+      if (isDesktop) {
+        const idx = orderedTabs.findIndex((t) => t.id === pivotTabId);
+        if (idx <= 0) return;
+        orderedTabs
+          .slice(0, idx)
+          .filter((t) => !t.isPinned)
+          .forEach((t) => desktopBridge.closeTab(t.id).catch(() => {}));
+        return;
+      }
+      setTabs((prev) => {
+        const next = closeTabsToLeft(prev, pivotTabId);
+        if (!next.some((t) => t.id === activeTabId)) {
+          setActiveTabId(pivotTabId);
+        }
+        return next;
+      });
+    },
+    [isDesktop, activeTabId, orderedTabs]
   );
 
   const handleCloseTabsToRight = useCallback(
@@ -1104,6 +1517,107 @@ export function BrowserShell() {
       });
     },
     [isDesktop, activeTabId, orderedTabs]
+  );
+
+  const handleSortTabsByDomain = useCallback(() => {
+    setTabs((prev) => sortTabsByDomain(prev));
+    setNotice('Sorted tabs by domain');
+  }, []);
+
+  const handleReloadAllTabs = useCallback(() => {
+    const webTabs = tabs.filter((t) => !t.isInternal);
+    if (isDesktop) {
+      webTabs.forEach((t) => desktopBridge.reload(t.id).catch(() => {}));
+    }
+    setNotice(
+      webTabs.length > 0
+        ? `Reloaded ${webTabs.length} ${webTabs.length === 1 ? 'tab' : 'tabs'}`
+        : 'No web tabs to reload'
+    );
+  }, [isDesktop, tabs]);
+
+  const handleSetAutoReload = useCallback((tabId: string, seconds: number) => {
+    setAutoReloadMap((prev) => {
+      const next = { ...prev };
+      if (seconds <= 0) delete next[tabId];
+      else next[tabId] = seconds;
+      return next;
+    });
+    if (seconds <= 0) {
+      setNotice('Auto-reload turned off');
+    } else {
+      const label = seconds >= 60 ? `${seconds / 60}m` : `${seconds}s`;
+      setNotice(`Auto-reload set to every ${label}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const entries = Object.entries(autoReloadMap).filter(([, sec]) => sec > 0);
+    if (entries.length === 0) return;
+    const ids = entries.map(([tabId, sec]) =>
+      window.setInterval(() => {
+        if (isDesktop) {
+          desktopBridge.reload(tabId).catch(() => {});
+        }
+      }, sec * 1000)
+    );
+    return () => {
+      ids.forEach((id) => window.clearInterval(id));
+    };
+  }, [autoReloadMap, isDesktop]);
+
+  const handleBookmarkAllTabs = useCallback(() => {
+    const candidates = collectUniqueBookmarkableTabs(tabs, store.bookmarks, getCleanUrl);
+    if (candidates.length === 0) {
+      setNotice('All open web tabs are already bookmarked');
+      return;
+    }
+    const folder = `Open Tabs (${new Date().toISOString().slice(0, 10)})`;
+    const createdAt = Date.now();
+    const added = candidates.map((c, idx) => ({
+      id: `bm-batch-${createdAt}-${idx}`,
+      title: c.title,
+      url: c.url,
+      folder,
+      createdAt,
+    }));
+    setStore((prev) => ({ ...prev, bookmarks: [...added, ...prev.bookmarks] }));
+    setNotice(
+      `Bookmarked ${added.length} ${added.length === 1 ? 'tab' : 'tabs'} to "${folder}"`
+    );
+  }, [tabs, store.bookmarks]);
+
+  const handleCopyMarkdownLink = useCallback(
+    (title: string, url: string) => {
+      const md = formatMarkdownLink(title, url, getCleanUrl);
+      navigator.clipboard?.writeText(md).catch(() => {});
+      setNotice('Copied link as Markdown');
+    },
+    []
+  );
+
+  const handleOpenAllBookmarks = useCallback(
+    (urls: string[]) => {
+      const valid = urls.filter((u) => /^https?:\/\//i.test(u));
+      if (valid.length === 0) return;
+      if (isDesktop) {
+        valid.forEach((u) => desktopBridge.createTab(u, false, activeSpaceId).catch(() => {}));
+        setNotice(`Opened ${valid.length} bookmarks`);
+        return;
+      }
+      const created = valid.map((u) => createPreviewTab(u, false, activeSpaceId));
+      setNavStacks((prev) => {
+        const next = { ...prev };
+        created.forEach((c) => {
+          next[c.id] = { entries: [c.url], index: 0 };
+        });
+        return next;
+      });
+      setTabs((prev) => [...prev, ...created]);
+      setActiveTabId(created[0].id);
+      setNotice(`Opened ${created.length} bookmarks`);
+    },
+    [isDesktop, activeSpaceId]
   );
 
   const handleSetZoom = useCallback(
@@ -1209,6 +1723,37 @@ export function BrowserShell() {
       )
     );
   }, [activeTab, isDesktop, navStacks]);
+
+  const handleJumpToHistoryIndex = useCallback(
+    (targetIdx: number) => {
+      if (!activeTab || isDesktop) return;
+      const stack = navStacks[activeTab.id];
+      if (!stack || targetIdx < 0 || targetIdx >= stack.entries.length) return;
+      const nextUrl = stack.entries[targetIdx];
+      const isInternal = nextUrl === NEWTAB_URL;
+      setNavStacks((prev) => ({
+        ...prev,
+        [activeTab.id]: { ...stack, index: targetIdx },
+      }));
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTab.id
+            ? {
+                ...t,
+                url: nextUrl,
+                title: isInternal
+                  ? t.isPrivate
+                    ? 'Private Tab'
+                    : 'New Tab'
+                  : getDisplayHost(nextUrl),
+                isInternal,
+              }
+            : t
+        )
+      );
+    },
+    [activeTab, isDesktop, navStacks]
+  );
 
   const handleReload = useCallback(() => {
     if (!activeTab) return;
@@ -1417,41 +1962,6 @@ export function BrowserShell() {
     [isDesktop]
   );
 
-  const handleBookmarkAllTabs = useCallback(() => {
-    const external = tabs.filter((t) => !t.isInternal);
-    if (external.length === 0) {
-      setNotice('No web tabs open to bookmark');
-      return;
-    }
-    if (isDesktop) {
-      external.forEach((t) => {
-        desktopBridge.addBookmark(t.title, t.url).then(setStore).catch(() => {});
-      });
-      setNotice(`Bookmarked ${external.length} tab${external.length === 1 ? '' : 's'}`);
-      return;
-    }
-    let added = 0;
-    setStore((prev) => {
-      const existingUrls = new Set(prev.bookmarks.map((b) => b.url));
-      const newOnes = external
-        .filter((t) => !existingUrls.has(t.url))
-        .map((t, i) => ({
-          id: `bm-all-${Date.now()}-${i}`,
-          title: t.title,
-          url: t.url,
-          createdAt: Date.now(),
-          folder: 'Saved tabs',
-        }));
-      added = newOnes.length;
-      return { ...prev, bookmarks: [...newOnes, ...prev.bookmarks] };
-    });
-    setNotice(
-      added > 0
-        ? `Bookmarked ${added} open tab${added === 1 ? '' : 's'}`
-        : 'All open tabs are already bookmarked'
-    );
-  }, [isDesktop, tabs]);
-
   const handleUpdateBookmark = useCallback(
     (id: string, title: string, folder?: string, url?: string) => {
       setStore((prev) => ({
@@ -1544,6 +2054,52 @@ export function BrowserShell() {
       };
     });
   }, [activeTab]);
+
+  const handleToggleReadingListCurrent = useCallback(() => {
+    if (!activeTab || activeTab.isInternal) return;
+    setStore((prev) => {
+      const list = prev.readingList ?? [];
+      if (list.some((r) => r.url === activeTab.url)) {
+        setNotice('Removed from Reading List');
+        return {
+          ...prev,
+          readingList: list.filter((r) => r.url !== activeTab.url),
+        };
+      }
+      setNotice('Saved to Reading List');
+      return {
+        ...prev,
+        readingList: [
+          {
+            id: `rl-${Date.now()}`,
+            title: activeTab.title,
+            url: activeTab.url,
+            addedAt: Date.now(),
+            isRead: false,
+          },
+          ...list,
+        ],
+      };
+    });
+  }, [activeTab]);
+
+  const handleDeleteHistoryByHost = useCallback((rawHost: string) => {
+    const cleanHost = normalizeHost(rawHost);
+    if (!cleanHost) return;
+    setStore((prev) => {
+      const nextHistory = prev.history.filter((h) => {
+        const host = normalizeHost(h.url);
+        return host !== cleanHost && !host.endsWith(`.${cleanHost}`);
+      });
+      const removed = prev.history.length - nextHistory.length;
+      setNotice(
+        removed > 0
+          ? `Deleted ${removed} history entr${removed === 1 ? 'y' : 'ies'} from ${cleanHost}`
+          : `No history entries found for ${cleanHost}`
+      );
+      return { ...prev, history: nextHistory };
+    });
+  }, []);
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<BrowserSettings>) => {
@@ -2187,10 +2743,7 @@ export function BrowserShell() {
       setNotice(user.email ? `Signed in as ${user.email}` : 'Signed in with Google');
       await loadGmailInbox(accessToken);
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message.includes('popup-closed')
-          ? 'Sign-in cancelled.'
-          : 'Google sign-in was blocked or cancelled.';
+      const msg = formatGoogleAuthError(err);
       setGmailError(msg);
       setNotice(msg);
     } finally {
@@ -2235,6 +2788,53 @@ export function BrowserShell() {
         : 'Copied page link'
     );
   }, [activeTab]);
+
+  const handlePasteAndGo = useCallback(async () => {
+    try {
+      const raw = await navigator.clipboard?.readText();
+      const trimmed = raw?.trim();
+      if (!trimmed) {
+        setNotice('Clipboard is empty');
+        return;
+      }
+      handleNavigate(trimmed);
+    } catch {
+      omniboxRef.current?.focus();
+      setNotice('Clipboard access blocked — press Ctrl+V in the address bar');
+    }
+  }, [handleNavigate]);
+
+  const handleExportSettingsBackup = useCallback(() => {
+    const payload = buildSettingsBackupPayload(store);
+    const json = JSON.stringify(payload, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(json, `dwok-settings-backup-${stamp}.json`, 'application/json');
+    setNotice('Exported settings backup (.json)');
+  }, [store]);
+
+  const handleImportSettingsBackup = useCallback(
+    (rawJson: string, fileName: string) => {
+      try {
+        const parsed = JSON.parse(rawJson);
+        const result = sanitizeSettingsBackup(parsed);
+        if (!result) {
+          setNotice('Invalid Dwok backup file');
+          return;
+        }
+        setStore((prev) => ({
+          ...prev,
+          settings: result.settings
+            ? { ...prev.settings, ...result.settings }
+            : prev.settings,
+          bookmarks: result.bookmarks ?? prev.bookmarks,
+        }));
+        setNotice(`Restored settings from ${fileName}`);
+      } catch {
+        setNotice('Could not read backup JSON file');
+      }
+    },
+    []
+  );
 
   const handlePrintPage = useCallback(() => {
     if (!activeTab || activeTab.isInternal) return;
@@ -2329,6 +2929,103 @@ export function BrowserShell() {
     },
     []
   );
+
+  const handleShredHost = useCallback(
+    (rawHost: string) => {
+      const cleanHost = normalizeHost(rawHost);
+      if (!cleanHost) return;
+      const matchesHost = (url: string) => {
+        const h = normalizeHost(url);
+        return h === cleanHost || h.endsWith(`.${cleanHost}`);
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        history: prev.history.filter((h) => !matchesHost(h.url)),
+        sitePermissions: prev.sitePermissions.filter((r) => !matchesHost(r.origin)),
+        settings: {
+          ...prev.settings,
+          shieldsPausedHosts: (prev.settings.shieldsPausedHosts ?? []).filter(
+            (h) => normalizeHost(h) !== cleanHost
+          ),
+          siteRules: (prev.settings.siteRules ?? []).filter(
+            (r) => normalizeHost(r.host) !== cleanHost
+          ),
+        },
+      }));
+
+      setRecentlyClosed((prev) => prev.filter((item) => !matchesHost(item.url)));
+
+      const matchingTabs = tabs.filter((t) => !t.isInternal && matchesHost(t.url));
+      if (isDesktop) {
+        matchingTabs.forEach((t) => desktopBridge.closeTab(t.id).catch(() => {}));
+      } else if (matchingTabs.length > 0) {
+        const killIds = new Set(matchingTabs.map((t) => t.id));
+        if (splitTabId && killIds.has(splitTabId)) {
+          setSplitTabId(null);
+        }
+        setTabs((prev) => {
+          const next = prev.filter((t) => !killIds.has(t.id));
+          if (next.length === 0 && store.settings.closeWindowOnLastTab !== false) {
+            setActiveTabId(null);
+            setWindowClosed(true);
+            try {
+              window.localStorage.removeItem(WEB_PREVIEW_SESSION_KEY);
+            } catch {
+              // Ignore storage errors
+            }
+            return [];
+          }
+          const nextSpaceTabs = next.filter(
+            (t) => sanitizeSpaceId(t.spaceId) === activeSpaceId
+          );
+          if (nextSpaceTabs.length === 0) {
+            const fallback = createPreviewTab(NEWTAB_URL, false, activeSpaceId);
+            setActiveTabId(fallback.id);
+            setNavStacks((stacks) => ({
+              ...stacks,
+              [fallback.id]: { entries: [NEWTAB_URL], index: 0 },
+            }));
+            return [...next, fallback];
+          }
+          if (activeTabId && killIds.has(activeTabId)) {
+            setActiveTabId(nextSpaceTabs[0].id);
+          }
+          return next;
+        });
+      }
+
+      setActivePopover(null);
+      setNotice(
+        matchingTabs.length > 0
+          ? `Shredded ${cleanHost} data & closed ${matchingTabs.length} tab${matchingTabs.length === 1 ? '' : 's'}`
+          : `Shredded data for ${cleanHost}`
+      );
+    },
+    [activeSpaceId, activeTabId, isDesktop, splitTabId, store.settings.closeWindowOnLastTab, tabs]
+  );
+
+  const handleToggleSpeedreaderExcludedHost = useCallback((rawHost: string) => {
+    const cleanHost = normalizeHost(rawHost);
+    if (!cleanHost) return;
+    setStore((prev) => {
+      const current = prev.settings.speedreaderExcludedHosts ?? [];
+      const exists = current.includes(cleanHost);
+      const next = toggleHostInList(current, cleanHost);
+      setNotice(
+        exists
+          ? `Speedreader auto-distill re-enabled for ${cleanHost}`
+          : `Skipped Speedreader auto-distill for ${cleanHost}`
+      );
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          speedreaderExcludedHosts: next,
+        },
+      };
+    });
+  }, []);
 
   const handleSaveSiteRuleForHost = useCallback(
     (host: string) => {
@@ -2966,6 +3663,56 @@ export function BrowserShell() {
     ? orderedTabs.findIndex((t) => t.id === contextTab.id)
     : -1;
 
+  if (windowClosed && !isDesktop) {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[var(--diynosk-bg)] px-6 text-center text-[var(--diynosk-text)]">
+        <DwokLogo size={48} accentColor={store.settings.accentColor} className="mb-4" />
+        <h1 className="text-lg font-semibold tracking-tight">Dwok window closed</h1>
+        <p className="mt-1.5 max-w-xs text-xs text-[var(--diynosk-muted)]">
+          Closing the last tab exits the window, just like Brave. Open a fresh window or reopen your last tab.
+        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              const first = createPreviewTab(NEWTAB_URL, false, activeSpaceId);
+              setTabs([first]);
+              setActiveTabId(first.id);
+              setNavStacks({ [first.id]: { entries: [NEWTAB_URL], index: 0 } });
+              setWindowClosed(false);
+            }}
+            className="h-9 rounded-lg px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+            style={{ backgroundColor: store.settings.accentColor }}
+          >
+            Open new window
+          </button>
+          {recentlyClosed.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = recentlyClosed[0];
+                setRecentlyClosed((prev) => prev.slice(1));
+                const reopened = createPreviewTab(
+                  target.url,
+                  target.isPrivate,
+                  activeSpaceId
+                );
+                reopened.title = target.title;
+                setTabs([reopened]);
+                setActiveTabId(reopened.id);
+                setNavStacks({ [reopened.id]: { entries: [target.url], index: 0 } });
+                setWindowClosed(false);
+              }}
+              className="h-9 rounded-lg border border-[var(--diynosk-border)] px-4 text-xs font-medium text-[var(--diynosk-text)] transition-colors hover:bg-[var(--diynosk-hover)]"
+            >
+              Reopen last tab
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--diynosk-bg)] text-[var(--diynosk-text)]">
       <WindowChrome
@@ -3004,6 +3751,17 @@ export function BrowserShell() {
             : setNotice('Window controls run natively on Windows')
         }
       />
+
+      {isOffline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-[#F59E0B]/30 bg-[#F59E0B]/15 px-3 py-1 text-[11px] font-medium text-[#FBBF24]"
+        >
+          <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>You&apos;re offline — showing cached and internal pages.</span>
+        </div>
+      )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {store.settings.tabLayout === 'sidebar' && sidebarOpen && (
@@ -3081,10 +3839,31 @@ export function BrowserShell() {
             accentColor={store.settings.accentColor}
             inputRef={omniboxRef}
             onAddressChange={setAddressValue}
-            onSubmitAddress={(raw) => handleNavigate(raw)}
+            onSubmitAddress={(raw, openInNewTab) => {
+              if (openInNewTab) {
+                const resolved =
+                  resolveSearchBang(raw, store.settings.customSearchShortcuts ?? [])?.url ??
+                  resolveOmniboxInput(
+                    raw,
+                    store.settings.searchEngine,
+                    store.settings.httpsUpgrade
+                  );
+                handleNewTab(false, resolved);
+              } else {
+                handleNavigate(raw);
+              }
+            }}
             onSelectTab={handleSelectTab}
             onGoBack={handleGoBack}
             onGoForward={handleGoForward}
+            navHistoryEntries={isDesktop ? [] : previewStack?.entries ?? []}
+            navHistoryIndex={isDesktop ? -1 : previewStack?.index ?? -1}
+            onJumpToHistoryIndex={isDesktop ? undefined : handleJumpToHistoryIndex}
+            onCopyCalcResult={(formatted) => {
+              navigator.clipboard?.writeText(formatted).catch(() => {});
+              setNotice(`Copied result: ${formatted}`);
+            }}
+            onOpenAllBookmarks={handleOpenAllBookmarks}
             onReload={handleReload}
             onGoHome={handleGoHome}
             onToggleBookmark={(anchor) => handleToggleBookmark(anchor)}
@@ -3120,14 +3899,27 @@ export function BrowserShell() {
               open={findOpen}
               query={findQuery}
               matchCount={findMatchCount}
+              activeMatchIndex={findActiveIndex}
+              matchCase={findMatchCase}
+              wholeWord={findWholeWord}
               inputRef={findInputRef}
               onQueryChange={(q) => {
                 setFindQuery(q);
+                setFindActiveIndex(0);
                 if (isDesktop && activeTab && q.trim()) {
                   desktopBridge.findInPage(activeTab.id, q, false).catch(() => {});
                 }
               }}
+              onToggleMatchCase={() => setFindMatchCase((prev) => !prev)}
+              onToggleWholeWord={() => setFindWholeWord((prev) => !prev)}
               onFindStep={(backwards) => {
+                if (findMatchCount > 0) {
+                  setFindActiveIndex((prev) =>
+                    backwards
+                      ? (prev - 1 + findMatchCount) % findMatchCount
+                      : (prev + 1) % findMatchCount
+                  );
+                }
                 if (isDesktop && activeTab && findQuery.trim()) {
                   desktopBridge
                     .findInPage(activeTab.id, findQuery, backwards)
@@ -3137,6 +3929,7 @@ export function BrowserShell() {
               onClose={() => {
                 setFindOpen(false);
                 setFindQuery('');
+                setFindActiveIndex(0);
               }}
             />
 
@@ -3158,6 +3951,8 @@ export function BrowserShell() {
               readingListCount={readingList.filter((r) => !r.isRead).length}
               extensions={store.extensions ?? []}
               findQuery={findOpen ? findQuery : ''}
+              findMatchCase={findMatchCase}
+              findWholeWord={findWholeWord}
               onSyncBounds={handleSyncBounds}
               onNavigate={handleNavigate}
               onNewPrivateTab={() => handleNewTab(true)}
@@ -3166,6 +3961,9 @@ export function BrowserShell() {
                 setReaderPrefs((prev) => ({ ...prev, ...patch }))
               }
               onExitReaderMode={() => setReaderMode(false)}
+              onPrintPage={handlePrintPage}
+              speedreaderExcludedHosts={store.settings.speedreaderExcludedHosts ?? []}
+              onToggleSpeedreaderExcludedHost={handleToggleSpeedreaderExcludedHost}
               onExportPage={handleExportPage}
               onAddPin={handleAddPin}
               onUpdatePin={handleUpdatePin}
@@ -3258,6 +4056,7 @@ export function BrowserShell() {
               }));
             }
           }}
+          onDeleteHistoryByHost={isDesktop ? undefined : handleDeleteHistoryByHost}
           onClearHistory={() => {
             if (isDesktop) {
               desktopBridge.clearHistory().then(setStore).catch(() => {});
@@ -3330,6 +4129,26 @@ export function BrowserShell() {
           onPrintPage={handlePrintPage}
           onExportPage={handleExportPage}
           onClearOriginData={handleClearOriginData}
+          onShredHost={handleShredHost}
+          recentlyClosedItems={recentlyClosed}
+          onRestoreClosedTabAt={(index) => handleRestoreClosedTab(index)}
+          onOpenQrCode={(url) => setQrUrl(url)}
+          isInReadingList={isInReadingList}
+          onToggleReadingListCurrent={handleToggleReadingListCurrent}
+          duplicateCount={duplicateTabIds.length}
+          onPasteAndGo={() => {
+            handlePasteAndGo().catch(() => {});
+          }}
+          onOpenSessions={() => setSessionsOpen(true)}
+          onCopyAllTabUrls={handleCopyAllTabUrls}
+          onCloseDuplicateTabs={handleCloseDuplicateTabs}
+          onBookmarkAllTabs={handleBookmarkAllTabs}
+          onReloadAllTabs={handleReloadAllTabs}
+          onSortTabsByDomain={handleSortTabsByDomain}
+          onCopyMarkdownLink={() => {
+            if (!activeTab || activeTab.isInternal) return;
+            handleCopyMarkdownLink(activeTab.title, activeTab.url);
+          }}
           extensions={store.extensions ?? []}
           onToggleExtension={handleToggleExtension}
           onToggleExtensionPin={handleToggleExtensionPin}
@@ -3497,6 +4316,8 @@ export function BrowserShell() {
           onRefreshGmail={() => {
             loadGmailInbox().catch(() => {});
           }}
+          onExportSettingsBackup={handleExportSettingsBackup}
+          onImportSettingsBackup={handleImportSettingsBackup}
         />
 
         <DownloadsView
@@ -3523,6 +4344,10 @@ export function BrowserShell() {
           canCloseOthers={tabs.some(
             (t) => contextTab && t.id !== contextTab.id && !t.isPinned
           )}
+          canCloseLeft={
+            contextIdx > 0 &&
+            orderedTabs.slice(0, contextIdx).some((t) => !t.isPinned)
+          }
           canCloseRight={
             contextIdx >= 0 &&
             orderedTabs.slice(contextIdx + 1).some((t) => !t.isPinned)
@@ -3537,9 +4362,37 @@ export function BrowserShell() {
           onCreateGroupWithTab={handleCreateGroupWithTab}
           onCloseTab={handleCloseTab}
           onCloseOtherTabs={handleCloseOtherTabs}
+          onCloseTabsToLeft={handleCloseTabsToLeft}
           onCloseTabsToRight={handleCloseTabsToRight}
           onReopenClosed={() => handleRestoreClosedTab(0)}
           onPeekTab={(url) => setPeekUrl(url)}
+          onCopyCleanUrl={(url) => {
+            const clean = getCleanUrl(url);
+            navigator.clipboard?.writeText(clean).catch(() => {});
+            setNotice(
+              clean !== url
+                ? 'Copied clean link (tracking params stripped)'
+                : 'Copied page link'
+            );
+          }}
+          onCopyMarkdownLink={handleCopyMarkdownLink}
+          onOpenInPrivate={(url) => handleNewTab(true, url)}
+          onSortTabsByDomain={handleSortTabsByDomain}
+          onReloadAllTabs={handleReloadAllTabs}
+          autoReloadSeconds={contextTab ? autoReloadMap[contextTab.id] ?? 0 : 0}
+          onSetAutoReload={handleSetAutoReload}
+          onShredHost={handleShredHost}
+          onCloseGroup={handleCloseGroup}
+          onRenameGroup={handleRenameGroup}
+          onRecolorGroup={handleRecolorGroup}
+          onUngroupAll={handleUngroupAll}
+          duplicateCount={duplicateTabIds.length}
+          onCloseDuplicateTabs={handleCloseDuplicateTabs}
+          hasAnyMutedTabs={hasAnyMutedTabs}
+          onMuteOtherTabs={handleMuteOtherTabs}
+          onUnmuteAllTabs={handleUnmuteAllTabs}
+          spaces={spaces}
+          onMoveTabToSpace={handleMoveTabToSpace}
         />
 
         <TabSearchModal
@@ -3575,6 +4428,24 @@ export function BrowserShell() {
           onClose={() => setPeekUrl(null)}
           onOpenInTab={(url) => handleNewTab(false, url)}
           onOpenInSplit={handleOpenPeekInSplit}
+        />
+
+        <QrCodeModal
+          url={qrUrl}
+          accentColor={store.settings.accentColor}
+          onCopyText={handleCopyText}
+          onClose={() => setQrUrl(null)}
+        />
+
+        <SessionsModal
+          open={sessionsOpen}
+          sessions={savedSessions}
+          openWebTabCount={tabs.filter((t) => !t.isInternal && !t.isPrivate && /^https?:\/\//i.test(t.url)).length}
+          accentColor={store.settings.accentColor}
+          onClose={() => setSessionsOpen(false)}
+          onSaveSession={handleSaveSession}
+          onRestoreSession={handleRestoreSession}
+          onDeleteSession={handleDeleteSession}
         />
 
         {notice && (

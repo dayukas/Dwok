@@ -7,6 +7,7 @@ import {
   Settings,
   Shield,
   ShieldOff,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -39,6 +40,7 @@ interface ShieldsPanelProps {
   onToggleSiteShieldsPause: (host: string) => void;
   onOpenSettingsSection: (section: SettingsSection) => void;
   onOpenInspector: () => void;
+  onShredHost?: (host: string) => void;
 }
 
 /**
@@ -57,6 +59,7 @@ export function ShieldsPanel({
   onToggleSiteShieldsPause,
   onOpenSettingsSection,
   onOpenInspector,
+  onShredHost,
 }: ShieldsPanelProps) {
   const [showBlockedList, setShowBlockedList] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(true);
@@ -426,6 +429,40 @@ export function ShieldsPanel({
             </label>
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span>De-AMP direct URLs</span>
+              <input
+                type="checkbox"
+                checked={settings.deAmpEnabled !== false}
+                onChange={(e) =>
+                  onUpdateSettings({ deAmpEnabled: e.target.checked })
+                }
+                className="h-4 w-4 accent-[var(--diynosk-accent)]"
+              />
+            </label>
+
+            {currentHost && (
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>Forget site data on close</span>
+                <input
+                  type="checkbox"
+                  checked={
+                    Boolean(settings.forgetfulBrowsing) ||
+                    (settings.forgetfulHosts ?? []).includes(currentHost)
+                  }
+                  disabled={Boolean(settings.forgetfulBrowsing)}
+                  onChange={(e) => {
+                    const existing = settings.forgetfulHosts ?? [];
+                    const next = e.target.checked
+                      ? Array.from(new Set([...existing, currentHost]))
+                      : existing.filter((h) => h !== currentHost);
+                    onUpdateSettings({ forgetfulHosts: next });
+                  }}
+                  className="h-4 w-4 accent-[var(--diynosk-accent)] disabled:opacity-60"
+                />
+              </label>
+            )}
+
+            <label className="flex cursor-pointer items-center justify-between gap-2">
               <span>Block scripts (JavaScript)</span>
               <input
                 type="checkbox"
@@ -531,6 +568,23 @@ export function ShieldsPanel({
           </div>
         )}
       </div>
+
+      {/* One-click Brave Shred Action */}
+      {currentHost && onShredHost && (
+        <div className="border-b border-[var(--diynosk-border)] px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onShredHost(currentHost);
+            }}
+            className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 text-xs font-medium text-[#F87171] transition-colors hover:bg-[#F87171]/20"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Shred {currentHost} data &amp; close tabs
+          </button>
+        </div>
+      )}
 
       {/* Footer Links */}
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 text-[11px]">

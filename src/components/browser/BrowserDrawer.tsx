@@ -90,6 +90,7 @@ interface BrowserDrawerProps {
   onToggleReadingListRead: (id: string) => void;
   onRemoveReadingListItem: (id: string) => void;
   onDeleteHistoryEntry: (id: string) => void;
+  onDeleteHistoryByHost?: (host: string) => void;
   onClearHistory: () => void;
   onExportHistory: (format: 'json' | 'csv') => void;
   onExportBlockedLogs: () => void;
@@ -202,6 +203,7 @@ export function BrowserDrawer({
   onToggleReadingListRead,
   onRemoveReadingListItem,
   onDeleteHistoryEntry,
+  onDeleteHistoryByHost,
   onClearHistory,
   onExportHistory,
   onExportBlockedLogs,
@@ -792,6 +794,21 @@ export function BrowserDrawer({
                               </span>
                             </div>
                           </button>
+                          {onDeleteHistoryByHost && (() => {
+                            const host = normalizeHost(item.url);
+                            if (!host) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteHistoryByHost(host)}
+                                aria-label={`Delete all history from ${host}`}
+                                title={`Delete all history from ${host}`}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--diynosk-muted)] opacity-0 hover:bg-[var(--diynosk-surface-elevated)] hover:text-[#F87171] group-hover:opacity-100 focus:opacity-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            );
+                          })()}
                           <button
                             type="button"
                             onClick={() => onDeleteHistoryEntry(item.id)}
@@ -1526,7 +1543,7 @@ export function BrowserDrawer({
               <div className="mt-1.5">
                 <SelectMenu
                   ariaLabel="On startup"
-                  value={settings.startupBehavior ?? 'newtab'}
+                  value={settings.startupBehavior ?? 'restore'}
                   options={[
                     { value: 'newtab', label: 'Open New Tab page' },
                     { value: 'restore', label: 'Continue where you left off' },

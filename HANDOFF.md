@@ -332,3 +332,100 @@
   - `npx --yes tsx --test src/utils/*.test.ts` passed **48/48** after aligning the 2 stale assertions (`showDownloadsButton` contextual default from Turn 14 and empty user-only `BUILTIN_EXTENSIONS` from Turn 24).
   - Next step: update **both** `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in GitHub → **Settings → Secrets and variables → Actions**, push the updated `src-tauri/tauri.conf.json` and `.github/workflows/release.yml`, and run the Windows workflow.
 
+## 24. Turn 26 Clean Bars, Real Favicons, Session Restore, Last-Tab Exit, Sign-In & Brave Features
+- **Clean Bars & Zero Test Seeds (`src-tauri/src/models.rs`, `src/utils/browserState.ts`, `src/components/browser/OmniboxBar.tsx`):**
+  - Removed all pre-seeded bookmarks (`bm-rust`, `bm-tauri`, `bm-mdn`) and 6 pinned sites from `BrowserStore::default()` in Rust (`models.rs`) so desktop starts empty just like Web preview.
+  - Added `'bm-youtube'` to `LEGACY_SEED_BOOKMARK_IDS` in `browserState.ts`.
+  - Removed the `"Press Ctrl+D or + to save a bookmark"` placeholder text when the bookmarks bar is empty.
+- **Resilient Site Favicons Everywhere (`src/utils/url.ts`, `src/components/browser/SiteFavicon.tsx`, `OmniboxBar.tsx`, `TabIcon.tsx`, `NewTabPage.tsx`, `src-tauri/src/url_utils.rs`):**
+  - Added `getFaviconCandidates(url)` (Google S2 `sz=64` → DuckDuckGo `ip3/<host>.ico` → `<origin>/favicon.ico`) and reusable `<SiteFavicon />` component with `referrerPolicy="no-referrer"` and automatic fallback cycling.
+  - Replaced hardcoded `<Globe />` icons in bookmarks bar items, bookmark folder menus, and omnibox autocomplete suggestions (`url`, `bookmark`, `history`), upgraded `TabIcon.tsx` and `NewTabPage.tsx`, and updated Rust `favicon_url_for` to return Google S2 `sz=64`.
+- **Brave-Style Session Restore & Last-Tab Exit (`src-tauri/src/models.rs`, `tabs.rs`, `lib.rs`, `src/utils/browserState.ts`, `BrowserShell.tsx`, `SettingsView.tsx`, `BrowserDrawer.tsx`):**
+  - Defaulted `startupBehavior` to `'restore'` across Web and Rust (`BrowserSettings` + `BrowserStore.session_tabs` / `session_active_index`), persisting non-private open tabs on tab lifecycle events and `WindowEvent::CloseRequested` and restoring them on startup.
+  - Added `closeWindowOnLastTab` (default `true`): closing the final tab exits the `main` window cleanly on desktop (clearing saved session) and displays a clean `"Dwok window closed"` screen with `"Open new window"` / `"Reopen last tab"` actions in Web preview.
+- **Google Sign-In Diagnostics & Inline Errors (`src/lib/googleAuth.ts`, `BrowserShell.tsx`, `SettingsView.tsx`):**
+  - Added `formatGoogleAuthError(err)` mapping exact Firebase Auth codes (`auth/popup-blocked`, `auth/popup-closed-by-user`, `auth/unauthorized-domain` naming the exact host, `auth/operation-not-allowed`, `auth/network-request-failed`, `auth/internal-error`), prevented concurrent popup calls, and enabled `auth.useDeviceLanguage()`.
+  - Rendered `gmailError` inline with a **Retry** button inside the signed-out **Google Account & Gmail** card (previously it only rendered when already signed in).
+- **Top Brave Features Added (`src/types/browser.ts`, `src/utils/url.ts`, `BrowserShell.tsx`, `ShieldsPanel.tsx`, `SettingsView.tsx`, `src-tauri/src/tabs.rs`):**
+  - **De-AMP direct URLs** (`deAmpUrl`, default ON): bypasses Google AMP viewer/cache wrappers and `?amp=1` flags while preserving functional query params and hash (also chained into `getCleanUrl`).
+  - **Forgetful Browsing** (global toggle in Settings → Shields + per-site toggle in Shields panel): clears a site's session permissions and history entries when closing its last open tab (both Web preview and Rust `close_tab_impl`).
+  - **Speedreader auto-distill** (`speedreaderAutoEnabled` + `isLikelyArticleUrl`): automatically enables Reader Mode on article and docs pages.
+- **Verification:**
+  - `npx --yes tsx --test src/utils/*.test.ts`: **45/45 passing** (added `src/utils/url.test.ts` covering favicon candidates, De-AMP query/hash preservation, `getCleanUrl`, and article detection; updated `browserState.test.ts` for new defaults).
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`): 0 errors.
+  - Headless Chromium check (`1440×900`): verified spotless empty bookmarks bar, real GitHub Octocat favicon rendering (`complete: true, naturalWidth: 32`), multi-tab session restore across page reload (`github.com` + `rust-lang.org` with live icons), Shields & Settings toggles, and `"Dwok window closed"` screen on closing the last tab, with 0 console errors.
+  - **Windows CI Pending:** `rustc`/`cargo` are unavailable in this Linux container; run `cargo check --all-targets` and `cargo test --lib` on `windows-latest` to verify the Rust session-restore, Forgetful Browsing, and `models.rs` changes.
+  - **Firebase Authorized Domain Note:** If Google Sign-In shows `auth/unauthorized-domain` on a preview URL or `tauri.localhost`, add that exact hostname under **Firebase Console → Authentication → Settings → Authorized domains**.
+
+## 25. Turn 27 Browser Power-User Enhancements & Session Hardening
+- **One-Click Site Shred & Forgetful Sites Manager (`ShieldsPanel.tsx`, `SettingsView.tsx`, `BrowserShell.tsx`):**
+  - Added **`Shred <host> data & close tabs`** inside the Shields panel (and **`Forget site data & close`** in the Tab Context Menu), clearing history, site permissions, paused Shields state, site rules, and recently-closed matches for that host while closing all its open tabs (honoring `closeWindowOnLastTab`).
+  - Added the **Sites forgotten on close** (`forgetfulHosts`) list editor (add/remove host chips) and **Speedreader skipped sites** chip list under Settings → **Shields & Ad Blocker**.
+- **Tab History Menu, Site Info & Recently Closed (`OmniboxBar.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`):**
+  - Added right-click **Back / Forward tab history dropdown** showing real entries with `<SiteFavicon />` and instant history jump (`handleJumpToHistoryIndex`), closing cleanly on `Escape` or outside click/right-click.
+  - Added **Copy clean link** directly inside the **Site Info** popover header (non-internal pages).
+  - Added a compact **Recently closed** quick list (up to 3 items with `<SiteFavicon />`) directly under `Reopen closed tab` inside the 3-dot Menu.
+- **Tab Context Menu & Reader Mode Polish (`TabContextMenu.tsx`, `WebContentView.tsx`, `BrowserShell.tsx`, `src/utils/browserState.ts`, `src-tauri/src/models.rs`):**
+  - Upgraded the Tab Context Menu with **Copy clean link**, **Close group tabs** (when in a group), **Move to space** submenu, and **Forget site data & close**.
+  - Upgraded Reader Mode with reading time estimate (`· N min read` via `estimateReadingMinutes`), **Wide / Narrow** column toggle, **Print** button, and per-site **`Skip site` / `Auto off`** Speedreader exclusion toggle (`speedreaderExcludedHosts`, mirrored as `speedreader_excluded_hosts` in Rust `BrowserSettings`).
+  - Hardened session restore with `sanitizeRestoredSession` (filters private/non-http(s) URLs, deduplicates tab/group IDs, cleans dangling `groupId`/`activeTabId`, and persists/restores `activeSpaceId`).
+- **Verification:**
+  - `npx --yes tsx --test src/utils/*.test.ts`: **48/48 passing** (added unit tests for `sanitizeRestoredSession`, `toggleHostInList`, and `estimateReadingMinutes`).
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`): 0 errors (verified again after the `Escape` dismissal fix in `OmniboxBar.tsx` and `activeSpaceId` restore sync).
+  - Headless Chromium (`1440×900`): verified Back history dropdown with live Rust favicon, Reader Mode bar (`1 min read`, `Wide`, `Print`, `Skip site` → `Auto off` toast), Site Info `Copy clean link`, Shields `Shred v2.tauri.app data & close tabs`, Tab Context Menu (`Copy clean link`, `Move to space`, `Forget site data & close`), 3-dot Menu `Recently closed`, and Settings → Shields `Sites forgotten on close` live host addition, with 0 console errors. Caught and fixed `Escape` key dismissal on the Back/Forward history dropdown.
+  - **Windows CI Pending:** `rustc`/`cargo` are unavailable in this Linux container; run `cargo check --all-targets` and `cargo test --lib` on `windows-latest` to verify `speedreader_excluded_hosts` in `src-tauri/src/models.rs`.
+
+## 26. Turn 28 Desktop & Web App Icon Parity, Offline QR Code & Browser Utilities
+- **New Dwok Compass-Lens App Icon Set (`src-tauri/icons/*`, `public/*`, `public/manifest.webmanifest`, `index.html`):**
+  - Rendered the exact `public/favicon.svg` mark via headless Chromium (preserving SVG gradients, negative-space `<mask>`, and transparent squircle corners) into `src-tauri/icons/icon.png` (`512×512`) and generated crisp Lanczos-resized desktop icons: `32x32.png`, `128x128.png`, `128x128@2x.png` (`256×256`), and a genuine multi-size Vista+ Windows `icon.ico` (16, 32, 48, 64, 128, and 256 px PNG frames) matching `src-tauri/tauri.conf.json`.
+  - Added web/PWA icons (`public/favicon-32x32.png`, `public/apple-touch-icon.png`, `public/icon-192.png`, `public/icon-512.png`), `public/manifest.webmanifest`, and corresponding `<link>`/`<meta name="theme-color">` tags in `index.html`.
+  - Synced `accentColor` on `<DwokLogo />` in `SettingsView.tsx`, `DownloadsView.tsx`, and the closed-window state in `BrowserShell.tsx`.
+- **Offline QR Code Sharing (`src/components/browser/QrCodeModal.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`):**
+  - Installed `qrcode` (`@types/qrcode`) and added an offline QR code dialog triggered from both **Site Info** and the **3-dot Menu** (automatically strips AMP and tracking params via `getCleanUrl`, supports **Copy link**, **Download** PNG, and `Escape`/backdrop close).
+- **Reading List Quick Toggle & History Cleanup (`OmniboxPopovers.tsx`, `BrowserDrawer.tsx`, `BrowserShell.tsx`):**
+  - Added a one-click **Save to reading list / Remove from reading list** action in both the **Site Info** header and **3-dot Menu**.
+  - Added a per-host **Delete all history from `<host>`** trash action next to entries in the **History** drawer.
+- **Verification:**
+  - `npx --yes tsx --test src/utils/*.test.ts`: **48/48 passing**.
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`): 0 errors.
+  - Headless Chromium (`1440×900`): verified all 6 new icon/manifest routes load cleanly, Back history dropdown closes cleanly on `Escape`, offline QR code modal strips `?utm_source=test` and renders a crisp scannable QR image, Reading List quick toggle works inside Site Info, and History drawer shows the per-host delete action (`v2.tauri.app`) with 0 console errors or warnings.
+  - **Windows CI Note:** `src-tauri/icons/` now contains all required Tauri v2 bundle icons (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.ico`, `icon.png`); verify desktop bundling (`cargo check --all-targets`, `cargo test --lib`, NSIS/MSI) on `windows-latest`.
+
+
+## 27. Ten Everyday Browser Essentials (Turn 29)
+
+- **Added 10 missing browser features (zero duplicates with existing `Ctrl+1..9`, middle-click close, and tab mute toggles):**
+  1. **Find in Page options & match stepper** (`src/components/browser/FindInPageBar.tsx`, `src/components/browser/WebContentView.tsx`, `src/utils/browserState.ts`): added **Match case (`Aa`)**, **Whole word (`W`)**, and **`1 / N` match stepper** with matching preview highlight support.
+  2. **Omnibox `Alt+Enter` open in new tab** (`src/components/browser/OmniboxBar.tsx`, `src/components/browser/BrowserShell.tsx`): supports opening typed URLs, search bangs, or highlighted suggestions in a new tab.
+  3. **Close duplicate tabs** (`findDuplicateTabIds` in `src/utils/browserState.ts` → `TabContextMenu.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`): removes redundant non-pinned/non-active duplicate tabs with live count badge.
+  4. **Copy all open tab URLs** (`formatAllTabUrls` → `OmniboxPopovers.tsx`, `BrowserShell.tsx`): copies deduplicated, tracking-stripped URLs of open non-private web tabs.
+  5. **Named tab sessions** (`SavedSession`, `SAVED_SESSIONS_KEY`, new `src/components/browser/SessionsModal.tsx`): save current web tabs under a name, restore (**Open** or **Replace**), and delete saved sessions locally.
+  6. **Tab group rename, recolor & ungroup all** (`src/components/browser/TabContextMenu.tsx`, `src/components/browser/BrowserShell.tsx`): inline group editor with name input, 6 color swatches, and one-click **Ungroup all**.
+  7. **Export & import settings backup (`.json`)** (`buildSettingsBackupPayload`, `sanitizeSettingsBackup` → `SettingsView.tsx` About & Reset → **Backup & Restore**): portable secret-free JSON backup of preferences, bookmarks, and pinned shortcuts (no passwords or OAuth tokens).
+  8. **Mute other tabs & unmute all tabs** (`src/components/browser/TabContextMenu.tsx`, `src/components/browser/BrowserShell.tsx`): quick audio management across open tabs.
+  9. **Offline network status banner** (`src/components/browser/BrowserShell.tsx`): displays a slim offline strip via `navigator.onLine` / `online` / `offline` events.
+  10. **Paste & go** (`src/components/browser/OmniboxPopovers.tsx`, `src/components/browser/BrowserShell.tsx`): reads clipboard URL or search text and navigates cleanly, with a graceful focus fallback if clipboard read is blocked.
+- **Verification:**
+  - `npx --yes tsx --test src/utils/*.test.ts`: **52/52 passing**.
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`): 0 errors.
+  - Headless Chromium (`1440×900`): verified `Alt+Enter` new tab navigation, Find in Page (`1 / 3` → `2 / 3` → Match case `Aa` → `0 / 0`), tab duplication + **Close duplicate tabs 1**, **Saved sessions…** save flow, **Edit group (Docs)…** / **Ungroup all**, **Mute other tabs**, and **Settings → About & Reset → Backup & Restore**, with **0 console errors and 0 warnings**.
+  - **Windows CI Note:** `rustc`/`cargo` are not installed in this Linux container; verify native desktop compilation and tests (`cargo check --all-targets`, `cargo test --lib`, NSIS/MSI bundling) on `windows-latest`.
+
+## 28. Ten More Power-User Browser Essentials (Turn 30)
+
+- **Added 10 more real-browser features with unit tests and browser verification:**
+  1. **Omnibox instant calculator** (`src/utils/calculator.ts`, `src/utils/calculator.test.ts`, `src/utils/browserState.ts`, `src/components/browser/OmniboxBar.tsx`): safe recursive-descent arithmetic parser (`+`, `-`, `*`, `/`, `^`, `%`, parentheses, and `X% of Y`) with zero `eval`/`Function`; shows an `= Result` row in omnibox suggestions that copies the result on select/Enter.
+  2. **Bookmark folder "Open all in new tabs"** (`src/components/browser/OmniboxBar.tsx`, `src/components/browser/BrowserShell.tsx`): adds **Open all in new tabs** with count badge at the bottom of bookmark bar folder menus when a folder holds 2+ items.
+  3. **Bookmark all open tabs** (`collectUniqueBookmarkableTabs` in `src/utils/browserState.ts` → `OmniboxPopovers.tsx`, `BrowserShell.tsx`): saves all unique non-internal, non-private open web tabs into a dated `Open Tabs (YYYY-MM-DD)` bookmark folder.
+  4. **Close tabs to the left** (`closeTabsToLeft` in `src/utils/browserState.ts` → `TabContextMenu.tsx`, `BrowserShell.tsx`): closes unpinned tabs to the left of the context-clicked tab while keeping pinned tabs and remaining tabs intact.
+  5. **Sort tabs by domain** (`sortTabsByDomain` in `src/utils/browserState.ts` → `TabContextMenu.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`): groups pinned tabs first, sorts web tabs alphabetically by host then title, and keeps internal tabs at the end.
+  6. **Reload all tabs** (`TabContextMenu.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`): triggers reload across all open web tabs.
+  7. **Copy link as Markdown** (`formatMarkdownLink` in `src/utils/browserState.ts` → `TabContextMenu.tsx`, `OmniboxPopovers.tsx`, `BrowserShell.tsx`): copies `[Title](clean-url)` with escaped brackets and tracking parameters stripped.
+  8. **Reopen tab in private tab** (`TabContextMenu.tsx`, `BrowserShell.tsx`): launches the selected tab's URL inside a fresh private tab.
+  9. **Per-tab auto-reload timer (`Off`, `30s`, `1m`, `5m`)** (`TabContextMenu.tsx`, `BrowserShell.tsx`): configurable periodic reload interval per tab with interval cleanup on update/unmount.
+  10. **Floating "Back to top" button & Escape folder dismiss** (`src/components/browser/WebContentView.tsx`, `src/components/browser/OmniboxBar.tsx`): displays a floating scroll-to-top button once a page pane scrolls past `200px`, and closes open bookmark bar folders cleanly on `Escape`.
+- **Verification:**
+  - `npx --yes tsx --test src/utils/*.test.ts`: **59/59 passing** (52 existing + 7 new tests).
+  - `compile_applet` (`vite build`) and `lint_applet` (`tsc --noEmit`): 0 errors.
+  - Headless Chromium (`1440×900`): verified omnibox calculator (`15% of 240` → `= 36`), **Bookmark all open tabs** creating `Open Tabs (2026-12-28)` folder with **Open all in new tabs 2**, **Copy link as Markdown**, **Reopen in private tab**, **Auto-reload**, **Close tabs to the left**, **Reload all tabs**, and **Sort tabs by domain** (`rust-lang.org`, `v2.tauri.app`, `New Tab`) with **0 console errors and 0 warnings**.
+  - **Windows CI Note:** `rustc`/`cargo` are not installed in this Linux container; run native desktop checks (`cargo check --all-targets`, `cargo test --lib`, NSIS/MSI bundling) on `windows-latest`.

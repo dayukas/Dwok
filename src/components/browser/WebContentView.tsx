@@ -1,5 +1,5 @@
 import { Fragment, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowUpRight, BookOpen, Eye, Shield, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUp, ArrowUpRight, BookOpen, Eye, Printer, Shield, X } from 'lucide-react';
 import {
   AppearanceConfig,
   BrowserExtensionItem,
@@ -14,7 +14,7 @@ import {
   SearchEngineId,
   TabMeta,
 } from '../../types/browser';
-import { getPreviewPageContent } from '../../utils/browserState';
+import { estimateReadingMinutes, getPreviewPageContent } from '../../utils/browserState';
 import { isExtensionEffectActive } from '../../utils/extensions';
 import { getDisplayHost } from '../../utils/url';
 import { NewTabPage } from './NewTabPage';
@@ -38,6 +38,8 @@ interface WebContentViewProps {
   readingListCount: number;
   extensions?: BrowserExtensionItem[];
   findQuery: string;
+  findMatchCase?: boolean;
+  findWholeWord?: boolean;
   onSyncBounds: (bounds: ContentBounds) => void;
   onNavigate: (input: string, targetTabId?: string) => void;
   onNewPrivateTab: () => void;
@@ -53,17 +55,33 @@ interface WebContentViewProps {
   onPeekUrl?: (url: string) => void;
   onSwapSplit?: () => void;
   onCloseSplit: () => void;
+  onPrintPage?: () => void;
+  speedreaderExcludedHosts?: string[];
+  onToggleSpeedreaderExcludedHost?: (host: string) => void;
 }
 
-function HighlightText({ text, query }: { text: string; query: string }) {
+function HighlightText({
+  text,
+  query,
+  matchCase = false,
+  wholeWord = false,
+}: {
+  text: string;
+  query: string;
+  matchCase?: boolean;
+  wholeWord?: boolean;
+}) {
   const q = query.trim();
   if (!q) return <>{text}</>;
   const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+  const pattern = wholeWord ? `(\\b${escaped}\\b)` : `(${escaped})`;
+  const flags = matchCase ? 'g' : 'gi';
+  const matchCheck = new RegExp(`^${wholeWord ? `\\b${escaped}\\b` : escaped}$`, matchCase ? '' : 'i');
+  const parts = text.split(new RegExp(pattern, flags));
   return (
     <>
       {parts.map((part, idx) =>
-        part.toLowerCase() === q.toLowerCase() ? (
+        matchCheck.test(part) ? (
           <mark
             key={idx}
             className="rounded bg-[#F59E0B]/35 px-0.5 text-[var(--diynosk-text)]"
@@ -110,6 +128,8 @@ export function WebContentView({
   readingListCount,
   extensions = [],
   findQuery,
+  findMatchCase = false,
+  findWholeWord = false,
   onSyncBounds,
   onNavigate,
   onNewPrivateTab,
@@ -125,10 +145,21 @@ export function WebContentView({
   onPeekUrl,
   onSwapSplit,
   onCloseSplit,
+  onPrintPage,
+  speedreaderExcludedHosts = [],
+  onToggleSpeedreaderExcludedHost,
 }: WebContentViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const paneScrollRef = useRef<HTMLDivElement>(null);
   const [splitRatio, setSplitRatio] = useState(50);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [readerWide, setReaderWide] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    setShowScrollTop(false);
+    paneScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeTab?.id, activeTab?.url]);
 
   const handleSplitPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -222,15 +253,32 @@ export function WebContentView({
         : 'auto';
     const fontScale = `${Math.round(tab.zoomLevel * 100)}%`;
 
+    const readerHost = getDisplayHost(tab.url).toLowerCase();
+    const isSpeedreaderExcluded = speedreaderExcludedHosts.includes(readerHost);
+    const bodyText = [
+      preview.title,
+      preview.subtitle,
+      ...preview.sections.map((s) => `${s.heading} ${s.body}`),
+    ].join(' ');
+    const readMinutes = estimateReadingMinutes(bodyText);
+
     return (
       <div
-        className={`diynosk-scroll h-full w-full overflow-y-auto px-6 py-8 transition-colors ${READER_THEME_STYLES[activeReaderTheme]}`}
+        ref={!isSecondary ? paneScrollRef : undefined}
+        onScroll={
+          !isSecondary
+            ? (e) => {
+                setShowScrollTop(e.currentTarget.scrollTop > 200);
+              }
+            : undefined
+        }
+        className={`diynosk-scroll relative h-full w-full overflow-y-auto px-6 py-8 transition-colors ${READER_THEME_STYLES[activeReaderTheme]}`}
         style={{ fontSize: readerMode ? `${readerPrefs.fontSize}px` : fontScale }}
       >
         <div
           className={
             readerMode
-              ? `mx-auto max-w-2xl leading-relaxed ${readerPrefs.font === 'serif' ? 'font-serif' : 'font-sans'}`
+              ? `mx-auto ${readerWide ? 'max-w-4xl' : 'max-w-2xl'} leading-relaxed ${readerPrefs.font === 'serif' ? 'font-serif' : 'font-sans'}`
               : 'mx-auto max-w-3xl'
           }
         >
@@ -239,8 +287,19 @@ export function WebContentView({
               <div className="flex items-center gap-2 font-medium">
                 <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Reader Mode</span>
+                <span className="font-mono-tabular text-[11px] font-normal opacity-60">
+                  · {readMinutes} min read
+                </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setReaderWide((prev) => !prev)}
+                  title="Toggle reader line width"
+                  className="rounded px-2 py-1 hover:bg-current/10"
+                >
+                  {readerWide ? 'Narrow' : 'Wide'}
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -311,6 +370,33 @@ export function WebContentView({
                     </button>
                   </>
                 )}
+                {onPrintPage && (
+                  <button
+                    type="button"
+                    onClick={onPrintPage}
+                    aria-label="Print article"
+                    title="Print article (Ctrl+P)"
+                    className="rounded p-1 hover:bg-current/10"
+                  >
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                {onToggleSpeedreaderExcludedHost && readerHost && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSpeedreaderExcludedHost(readerHost)}
+                    title={
+                      isSpeedreaderExcluded
+                        ? 'Re-enable Speedreader on this site'
+                        : 'Skip Speedreader auto-distill on this site'
+                    }
+                    className={`rounded px-2 py-1 text-[11px] hover:bg-current/10 ${
+                      isSpeedreaderExcluded ? 'font-semibold underline' : 'opacity-75'
+                    }`}
+                  >
+                    {isSpeedreaderExcluded ? 'Auto off' : 'Skip site'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onExitReaderMode}
@@ -349,12 +435,12 @@ export function WebContentView({
           </div>
 
           <h1 className="mt-7 font-display text-3xl font-semibold tracking-tight">
-            <HighlightText text={preview.title} query={findQuery} />
+            <HighlightText text={preview.title} query={findQuery} matchCase={findMatchCase} wholeWord={findWholeWord} />
           </h1>
           <p
             className={`mt-2 max-w-2xl text-sm leading-relaxed ${READER_MUTED_STYLES[activeReaderTheme]}`}
           >
-            <HighlightText text={preview.subtitle} query={findQuery} />
+            <HighlightText text={preview.subtitle} query={findQuery} matchCase={findMatchCase} wholeWord={findWholeWord} />
           </p>
 
           <div className={readerMode ? 'mt-7 space-y-6' : 'mt-7 grid grid-cols-1 gap-4'}>
@@ -368,14 +454,14 @@ export function WebContentView({
                 }
               >
                 <h2 className="text-base font-semibold">
-                  <HighlightText text={section.heading} query={findQuery} />
+                  <HighlightText text={section.heading} query={findQuery} matchCase={findMatchCase} wholeWord={findWholeWord} />
                 </h2>
                 <p
                   className={`mt-2 leading-relaxed ${
                     readerMode ? '' : 'text-sm'
                   } ${READER_MUTED_STYLES[activeReaderTheme]}`}
                 >
-                  <HighlightText text={section.body} query={findQuery} />
+                  <HighlightText text={section.body} query={findQuery} matchCase={findMatchCase} wholeWord={findWholeWord} />
                 </p>
               </article>
             ))}
@@ -419,6 +505,17 @@ export function WebContentView({
             </div>
           )}
         </div>
+        {!isSecondary && showScrollTop && (
+          <button
+            type="button"
+            onClick={() => paneScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Back to top"
+            title="Scroll back to top"
+            className="fixed right-6 bottom-6 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] text-[var(--diynosk-text)] shadow-lg transition-colors hover:bg-[var(--diynosk-hover)]"
+          >
+            <ArrowUp className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
     );
   };

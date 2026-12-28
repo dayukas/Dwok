@@ -126,7 +126,7 @@ export function DownloadsView({
       {/* Top Bar */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-5">
         <div className="flex shrink-0 items-center gap-2.5">
-          <DwokLogo className="h-6 w-6 shrink-0" />
+          <DwokLogo size={24} accentColor={accentColor} className="shrink-0" />
           <h1 className="text-base font-semibold tracking-tight whitespace-nowrap">
             Downloads
           </h1>

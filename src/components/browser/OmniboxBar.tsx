@@ -1,15 +1,14 @@
-import { FormEvent, RefObject, useMemo, useState } from 'react';
+import { FormEvent, RefObject, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   BookOpen,
+  Calculator,
   Columns2,
   Download,
+  ExternalLink,
   EyeOff,
   Folder,
-  Globe,
-  History,
   Home,
   KeyRound,
   Lock,
@@ -38,6 +37,7 @@ import {
 import { getDownloadProgressPercent } from '../../utils/downloads';
 import { buildOmniboxSuggestions } from '../../utils/browserState';
 import { getDisplayHost, isSecureUrl } from '../../utils/url';
+import { SiteFavicon } from './SiteFavicon';
 
 export type ActivePopover =
   | 'shields'
@@ -89,7 +89,7 @@ interface OmniboxBarProps {
   accentColor: string;
   inputRef: RefObject<HTMLInputElement | null>;
   onAddressChange: (value: string) => void;
-  onSubmitAddress: (raw: string) => void;
+  onSubmitAddress: (raw: string, openInNewTab?: boolean) => void;
   onSelectTab: (tabId: string) => void;
   onGoBack: () => void;
   onGoForward: () => void;
@@ -104,6 +104,11 @@ interface OmniboxBarProps {
   onReorderBookmark?: (sourceId: string, targetId: string) => void;
   onBookmarkContextMenu?: (bookmark: BookmarkItem, x: number, y: number) => void;
   onAddBookmarkFromBar?: (anchor?: PopoverAnchor) => void;
+  navHistoryEntries?: string[];
+  navHistoryIndex?: number;
+  onJumpToHistoryIndex?: (index: number) => void;
+  onCopyCalcResult?: (formatted: string) => void;
+  onOpenAllBookmarks?: (urls: string[]) => void;
 }
 
 export function OmniboxBar({
@@ -152,6 +157,11 @@ export function OmniboxBar({
   onReorderBookmark,
   onBookmarkContextMenu,
   onAddBookmarkFromBar,
+  navHistoryEntries = [],
+  navHistoryIndex = -1,
+  onJumpToHistoryIndex,
+  onCopyCalcResult,
+  onOpenAllBookmarks,
 }: OmniboxBarProps) {
   const [focused, setFocused] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -159,6 +169,24 @@ export function OmniboxBar({
   const [openFolder, setOpenFolder] = useState<{ name: string; left: number; top: number } | null>(
     null
   );
+  const [navMenu, setNavMenu] = useState<{
+    direction: 'back' | 'forward';
+    left: number;
+    top: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!navMenu && !openFolder) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setNavMenu(null);
+        setOpenFolder(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [navMenu, openFolder]);
 
   const suggestions = useMemo(
     () =>
@@ -188,7 +216,7 @@ export function OmniboxBar({
     });
   };
 
-  const commitSuggestion = (index: number) => {
+  const commitSuggestion = (index: number, openInNewTab = false) => {
     const sug = suggestions[index];
     if (!sug) return;
     if (sug.kind === 'bang' && sug.url.endsWith(' ')) {
@@ -200,11 +228,19 @@ export function OmniboxBar({
     setFocused(false);
     setHighlightedIndex(-1);
     inputRef.current?.blur();
-    if (sug.kind === 'tab' && sug.tabId) {
+    if (sug.kind === 'calc') {
+      if (onCopyCalcResult) {
+        onCopyCalcResult(sug.url);
+      } else {
+        navigator.clipboard?.writeText(sug.url).catch(() => {});
+      }
+      return;
+    }
+    if (sug.kind === 'tab' && sug.tabId && !openInNewTab) {
       onSelectTab(sug.tabId);
       return;
     }
-    onSubmitAddress(sug.url);
+    onSubmitAddress(sug.url, openInNewTab);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -233,9 +269,15 @@ export function OmniboxBar({
           <button
             type="button"
             onClick={onGoBack}
+            onContextMenu={(e) => {
+              if (!onJumpToHistoryIndex || navHistoryIndex <= 0) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setNavMenu({ direction: 'back', left: r.left, top: r.bottom + 4 });
+            }}
             disabled={!canGoBack}
             aria-label="Back"
-            title="Back (Alt+Left)"
+            title="Back (Alt+Left · Right-click for history)"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
@@ -243,9 +285,15 @@ export function OmniboxBar({
           <button
             type="button"
             onClick={onGoForward}
+            onContextMenu={(e) => {
+              if (!onJumpToHistoryIndex || navHistoryIndex >= navHistoryEntries.length - 1) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setNavMenu({ direction: 'forward', left: r.left, top: r.bottom + 4 });
+            }}
             disabled={!canGoForward}
             aria-label="Forward"
-            title="Forward (Alt+Right)"
+            title="Forward (Alt+Right · Right-click for history)"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)] disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <ArrowRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
@@ -335,7 +383,17 @@ export function OmniboxBar({
                 }, 140);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' && suggestions.length > 0) {
+                if (e.key === 'Enter' && e.altKey) {
+                  e.preventDefault();
+                  if (highlightedIndex >= 0 && suggestions[highlightedIndex]) {
+                    commitSuggestion(highlightedIndex, true);
+                    return;
+                  }
+                  setFocused(false);
+                  setHighlightedIndex(-1);
+                  onSubmitAddress(addressValue, true);
+                  inputRef.current?.blur();
+                } else if (e.key === 'ArrowDown' && suggestions.length > 0) {
                   e.preventDefault();
                   setHighlightedIndex((prev) =>
                     prev + 1 >= suggestions.length ? 0 : prev + 1
@@ -449,7 +507,15 @@ export function OmniboxBar({
                         style={sug.kind === 'bang' ? { color: accentColor } : undefined}
                       />
                     )}
-                    {sug.kind === 'url' && <Globe className="h-3.5 w-3.5 shrink-0" />}
+                    {sug.kind === 'calc' && (
+                      <Calculator
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: accentColor }}
+                      />
+                    )}
+                    {sug.kind === 'url' && (
+                      <SiteFavicon url={sug.url} title={sug.title} size={14} />
+                    )}
                     {sug.kind === 'tab' && (
                       <ArrowRight
                         className="h-3.5 w-3.5 shrink-0"
@@ -457,12 +523,11 @@ export function OmniboxBar({
                       />
                     )}
                     {sug.kind === 'bookmark' && (
-                      <Bookmark
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: accentColor }}
-                      />
+                      <SiteFavicon url={sug.url} title={sug.title} size={14} />
                     )}
-                    {sug.kind === 'history' && <History className="h-3.5 w-3.5 shrink-0" />}
+                    {sug.kind === 'history' && (
+                      <SiteFavicon url={sug.url} title={sug.title} size={14} />
+                    )}
                     <span className="min-w-0 truncate font-medium text-[var(--diynosk-text)]">
                       {sug.title}
                     </span>
@@ -785,9 +850,7 @@ export function OmniboxBar({
             ))}
 
             {rootBookmarks.length === 0 && folders.length === 0 && (
-              <span className="text-[11px] text-[var(--diynosk-muted)]/80">
-                Press Ctrl+D or + to save a bookmark
-              </span>
+              <div className="h-4 flex-1" aria-hidden="true" />
             )}
 
             {rootBookmarks.slice(0, 18).map((bm) => (
@@ -834,10 +897,7 @@ export function OmniboxBar({
                 title={`${bm.title} — ${getDisplayHost(bm.url)} (Middle-click for new tab, right-click for options)`}
                 className="flex h-6 max-w-[164px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
               >
-                <Globe
-                  className="h-3 w-3 shrink-0 text-[var(--diynosk-muted)]"
-                  aria-hidden="true"
-                />
+                <SiteFavicon url={bm.url} title={bm.title} size={14} />
                 <span className="truncate">{bm.title}</span>
               </button>
             ))}
@@ -900,10 +960,7 @@ export function OmniboxBar({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--diynosk-hover)]"
                     >
-                      <Globe
-                        className="h-3 w-3 shrink-0 text-[var(--diynosk-muted)]"
-                        aria-hidden="true"
-                      />
+                      <SiteFavicon url={bm.url} title={bm.title} size={14} />
                       <span className="min-w-0 flex-1 truncate text-[var(--diynosk-text)]">
                         {bm.title}
                       </span>
@@ -912,12 +969,84 @@ export function OmniboxBar({
                       </span>
                     </button>
                   ))}
+                  {(folderMap.get(openFolder.name) ?? []).length > 1 && onOpenAllBookmarks && (
+                    <div className="mt-1 border-t border-[var(--diynosk-border)] pt-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          const urls = (folderMap.get(openFolder.name) ?? []).map((b) => b.url);
+                          onOpenAllBookmarks(urls);
+                          setOpenFolder(null);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
+                      >
+                        <span className="flex items-center gap-2">
+                          <ExternalLink className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                          Open all in new tabs
+                        </span>
+                        <span className="font-mono-tabular text-[10px] text-[var(--diynosk-muted)]">
+                          {(folderMap.get(openFolder.name) ?? []).length}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
           </nav>
         );
       })()}
+
+      {navMenu && onJumpToHistoryIndex && (
+        <div
+          className="fixed inset-0 z-40"
+          onClick={() => setNavMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setNavMenu(null);
+          }}
+        >
+          <div
+            role="menu"
+            aria-label={navMenu.direction === 'back' ? 'Back history' : 'Forward history'}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              top: navMenu.top,
+              left: Math.max(8, Math.min(navMenu.left, window.innerWidth - 260)),
+            }}
+            className="fixed w-64 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-1.5 text-xs shadow-2xl"
+          >
+            {(navMenu.direction === 'back'
+              ? navHistoryEntries
+                  .slice(0, navHistoryIndex)
+                  .map((url, idx) => ({ url, idx }))
+                  .reverse()
+              : navHistoryEntries
+                  .slice(navHistoryIndex + 1)
+                  .map((url, offset) => ({ url, idx: navHistoryIndex + 1 + offset }))
+            )
+              .slice(0, 10)
+              .map((item) => (
+                <button
+                  key={`${item.idx}-${item.url}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onJumpToHistoryIndex(item.idx);
+                    setNavMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
+                >
+                  <SiteFavicon url={item.url} title={getDisplayHost(item.url)} size={14} />
+                  <span className="min-w-0 flex-1 truncate">
+                    {getDisplayHost(item.url)}
+                  </span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

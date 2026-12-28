@@ -9,15 +9,19 @@ import {
   NEWTAB_URL,
   OmniboxSuggestion,
   PinnedSite,
+  SavedSession,
   SearchEngineId,
+  BrowserSettings,
   SearchShortcut,
   SitePermissionRule,
   SiteRule,
+  TabGroup,
   TabGroupColor,
   TabMeta,
   WebPanelItem,
 } from '../types/browser';
-import { ALL_FILTER_LIST_IDS, matchesDomain } from './adblock';
+import { ALL_FILTER_LIST_IDS, matchesDomain, normalizeHost } from './adblock';
+import { evaluateCalculator } from './calculator';
 import {
   BUILTIN_SEARCH_BANGS,
   getDisplayHost,
@@ -31,6 +35,7 @@ export const WEB_PREVIEW_STORAGE_KEY = 'diynosk_browser_preview_store_v2';
 export const WEB_PREVIEW_SESSION_KEY = 'diynosk_browser_preview_session_v1';
 export const LEGACY_SEED_CLEAN_KEY = 'diynosk_clean_seed_v1';
 export const WEB_PREVIEW_NOTES_KEY = 'dwok_panel_notes_v1';
+export const SAVED_SESSIONS_KEY = 'dwok_saved_sessions_v1';
 
 export const DEFAULT_SPACES: BrowserSpace[] = [
   {
@@ -67,7 +72,13 @@ export function sanitizeSpaceId(raw?: string | null): string {
   return clean || 'personal';
 }
 
-const LEGACY_SEED_BOOKMARK_IDS = new Set(['bm-rust', 'bm-tauri', 'bm-mdn', 'bm-github']);
+const LEGACY_SEED_BOOKMARK_IDS = new Set([
+  'bm-rust',
+  'bm-tauri',
+  'bm-mdn',
+  'bm-github',
+  'bm-youtube',
+]);
 const LEGACY_SEED_READING_IDS = new Set(['rl-rust-docs']);
 const LEGACY_SEED_HISTORY_IDS = new Set(['hist-init-1', 'hist-init-2']);
 const LEGACY_SEED_PIN_IDS = new Set([
@@ -270,6 +281,59 @@ export function closeTabsToRight(tabs: TabMeta[], pivotTabId: string): TabMeta[]
   return ordered.filter((t, i) => i <= idx || t.isPinned);
 }
 
+export function closeTabsToLeft(tabs: TabMeta[], pivotTabId: string): TabMeta[] {
+  const ordered = sortTabsPinnedFirst(tabs);
+  const idx = ordered.findIndex((t) => t.id === pivotTabId);
+  if (idx === -1) return tabs;
+  return ordered.filter((t, i) => i >= idx || t.isPinned);
+}
+
+export function sortTabsByDomain(tabs: TabMeta[]): TabMeta[] {
+  const pinned = tabs.filter((t) => t.isPinned);
+  const unpinned = tabs.filter((t) => !t.isPinned).sort((a, b) => {
+    if (a.isInternal !== b.isInternal) return a.isInternal ? 1 : -1;
+    const hostA = a.isInternal ? '' : getDisplayHost(a.url).toLowerCase();
+    const hostB = b.isInternal ? '' : getDisplayHost(b.url).toLowerCase();
+    if (hostA !== hostB) return hostA.localeCompare(hostB);
+    return (a.title || '').localeCompare(b.title || '');
+  });
+  return [...pinned, ...unpinned];
+}
+
+export function formatMarkdownLink(
+  title: string,
+  url: string,
+  cleanUrlFn: (raw: string) => string
+): string {
+  const cleanedUrl = cleanUrlFn(url);
+  const rawTitle = (title || getDisplayHost(cleanedUrl) || cleanedUrl).trim();
+  const safeTitle = rawTitle.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+  return `[${safeTitle}](${cleanedUrl})`;
+}
+
+export function collectUniqueBookmarkableTabs(
+  tabs: TabMeta[],
+  existingBookmarks: Bookmark[],
+  cleanUrlFn: (raw: string) => string
+): Array<{ title: string; url: string }> {
+  const seen = new Set(
+    existingBookmarks.map((b) => cleanUrlFn(b.url).trim().replace(/\/+$/, '').toLowerCase())
+  );
+  const result: Array<{ title: string; url: string }> = [];
+  for (const tab of tabs) {
+    if (tab.isInternal || tab.isPrivate || !/^https?:\/\//i.test(tab.url)) continue;
+    const cleaned = cleanUrlFn(tab.url);
+    const key = cleaned.trim().replace(/\/+$/, '').toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      title: (tab.title || getDisplayHost(cleaned)).trim() || cleaned,
+      url: cleaned,
+    });
+  }
+  return result;
+}
+
 export function filterCutoffForTimeRange(range: ClearTimeRange, now: number = Date.now()): number {
   switch (range) {
     case 'hour':
@@ -320,6 +384,18 @@ export function buildOmniboxSuggestions(
       seenUrls.add(h.url);
     }
     return results.slice(0, 6);
+  }
+
+  // Inline safe calculator suggestion (no eval/Function)
+  const calc = evaluateCalculator(rawQuery);
+  if (calc) {
+    results.push({
+      id: `sug-calc-${calc.formatted}`,
+      kind: 'calc',
+      title: `= ${calc.formatted}`,
+      subtitle: `${calc.expression} · Enter to copy`,
+      url: calc.formatted,
+    });
   }
 
   // Show `!bang` / `@keyword` quick search shortcuts
@@ -516,19 +592,24 @@ export function getBrowserCommands(): CommandAction[] {
   ];
 }
 
-export function countFindMatches(text: string, query: string): number {
-  const q = query.trim().toLowerCase();
-  if (!q) return 0;
-  const hay = text.toLowerCase();
-  let count = 0;
-  let pos = 0;
-  while (pos <= hay.length) {
-    const found = hay.indexOf(q, pos);
-    if (found === -1) break;
-    count += 1;
-    pos = found + q.length;
-  }
-  return count;
+export interface FindMatchOptions {
+  matchCase?: boolean;
+  wholeWord?: boolean;
+}
+
+export function countFindMatches(
+  text: string,
+  query: string,
+  options: FindMatchOptions = {}
+): number {
+  const rawQuery = query.trim();
+  if (!rawQuery) return 0;
+  const escaped = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = options.wholeWord ? `\\b${escaped}\\b` : escaped;
+  const flags = options.matchCase ? 'g' : 'gi';
+  const regex = new RegExp(pattern, flags);
+  const matches = text.match(regex);
+  return matches ? matches.length : 0;
 }
 
 export function createDefaultStore(): BrowserStore {
@@ -552,7 +633,7 @@ export function createDefaultStore(): BrowserStore {
       httpsUpgrade: true,
       blockScripts: false,
       activeProfile: 'Default',
-      startupBehavior: 'newtab',
+      startupBehavior: 'restore',
       memorySaverEnabled: true,
       customProfiles: [],
       blockPrivateNetworks: false,
@@ -595,6 +676,12 @@ export function createDefaultStore(): BrowserStore {
       cookieBannerAutoReject: true,
       webPanels: [...DEFAULT_WEB_PANELS],
       customShortcuts: {},
+      closeWindowOnLastTab: true,
+      forgetfulBrowsing: false,
+      forgetfulHosts: [],
+      deAmpEnabled: true,
+      speedreaderAutoEnabled: false,
+      speedreaderExcludedHosts: [],
     },
     totalBlocked: 0,
     sitePermissions: [],
@@ -754,3 +841,285 @@ export function getPreviewPageContent(rawUrl: string): PreviewPageContent {
     ],
   };
 }
+
+export interface SanitizedSession {
+  tabs: TabMeta[];
+  activeTabId: string | null;
+  groups: TabGroup[];
+  activeSpaceId: string | null;
+}
+
+/**
+ * Validates and cleans a persisted tab session so malformed URLs, private tabs,
+ * duplicate IDs, or dangling group/active references can never break startup.
+ */
+export function sanitizeRestoredSession(raw: unknown): SanitizedSession | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as {
+    tabs?: unknown;
+    activeTabId?: unknown;
+    groups?: unknown;
+    activeSpaceId?: unknown;
+  };
+  if (!Array.isArray(candidate.tabs) || candidate.tabs.length === 0) return null;
+
+  const seenGroupIds = new Set<string>();
+  const validGroups: TabGroup[] = [];
+  if (Array.isArray(candidate.groups)) {
+    for (const g of candidate.groups) {
+      if (
+        !g ||
+        typeof g !== 'object' ||
+        typeof (g as TabGroup).id !== 'string' ||
+        typeof (g as TabGroup).name !== 'string'
+      ) {
+        continue;
+      }
+      const grp = g as TabGroup;
+      if (!grp.id.trim() || seenGroupIds.has(grp.id)) continue;
+      seenGroupIds.add(grp.id);
+      validGroups.push(grp);
+    }
+  }
+  const groupIds = seenGroupIds;
+
+  const seenIds = new Set<string>();
+  const tabs: TabMeta[] = [];
+  for (const item of candidate.tabs) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Partial<TabMeta>;
+    if (t.isPrivate) continue;
+    if (typeof t.id !== 'string' || !t.id.trim() || seenIds.has(t.id)) continue;
+    const url = typeof t.url === 'string' && t.url.trim() ? t.url.trim() : NEWTAB_URL;
+    const isInternal = url === NEWTAB_URL;
+    if (!isInternal && !/^https?:\/\//i.test(url)) continue;
+    seenIds.add(t.id);
+    const spaceId = sanitizeSpaceId(t.spaceId);
+    tabs.push({
+      id: t.id,
+      webviewLabel:
+        typeof t.webviewLabel === 'string' && t.webviewLabel ? t.webviewLabel : t.id,
+      title:
+        typeof t.title === 'string' && t.title.trim()
+          ? t.title
+          : isInternal
+            ? 'New Tab'
+            : url,
+      url,
+      favicon: typeof t.favicon === 'string' ? t.favicon : null,
+      isLoading: false,
+      isInternal,
+      blockedCount:
+        typeof t.blockedCount === 'number' && Number.isFinite(t.blockedCount)
+          ? Math.max(0, t.blockedCount)
+          : 0,
+      isPinned: Boolean(t.isPinned),
+      isMuted: Boolean(t.isMuted),
+      isPrivate: false,
+      zoomLevel: clampZoom(typeof t.zoomLevel === 'number' ? t.zoomLevel : 1),
+      groupId:
+        typeof t.groupId === 'string' && groupIds.has(t.groupId) ? t.groupId : null,
+      isSleeping: Boolean(t.isSleeping),
+      spaceId,
+    });
+  }
+
+  if (tabs.length === 0) return null;
+  const activeId =
+    typeof candidate.activeTabId === 'string' && seenIds.has(candidate.activeTabId)
+      ? candidate.activeTabId
+      : tabs[0].id;
+  const activeSpaceId =
+    typeof candidate.activeSpaceId === 'string' && candidate.activeSpaceId.trim()
+      ? sanitizeSpaceId(candidate.activeSpaceId)
+      : null;
+
+  return { tabs, activeTabId: activeId, groups: validGroups, activeSpaceId };
+}
+
+/**
+ * Adds or removes a normalized hostname from a site list (e.g. Forgetful Browsing
+ * or Speedreader exclusions) without duplicates.
+ */
+export function toggleHostInList(list: string[] | undefined, rawHost: string): string[] {
+  const clean = normalizeHost(rawHost);
+  const current = (list ?? []).map((h) => normalizeHost(h)).filter(Boolean);
+  if (!clean) return Array.from(new Set(current));
+  if (current.includes(clean)) {
+    return current.filter((h) => h !== clean);
+  }
+  return Array.from(new Set([...current, clean]));
+}
+
+/**
+ * Estimates reading time in minutes (minimum 1 min) from body text.
+ */
+export function estimateReadingMinutes(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.round(words / 200));
+}
+
+/**
+ * Returns IDs of duplicate non-internal, non-private tabs while keeping
+ * pinned tabs, the active tab, and the earliest tab for each URL.
+ */
+export function findDuplicateTabIds(
+  tabs: TabMeta[],
+  activeTabId?: string | null
+): string[] {
+  const scored = [...tabs]
+    .map((tab, index) => ({ tab, index }))
+    .filter(({ tab }) => !tab.isInternal && !tab.isPrivate)
+    .sort((a, b) => {
+      if (a.tab.isPinned !== b.tab.isPinned) return a.tab.isPinned ? -1 : 1;
+      const aActive = a.tab.id === activeTabId;
+      const bActive = b.tab.id === activeTabId;
+      if (aActive !== bActive) return aActive ? -1 : 1;
+      return a.index - b.index;
+    });
+
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const { tab } of scored) {
+    const key = tab.url.trim().replace(/\/+$/, '').toLowerCase();
+    if (seen.has(key)) {
+      if (!tab.isPinned && tab.id !== activeTabId) {
+        duplicates.push(tab.id);
+      }
+    } else {
+      seen.add(key);
+    }
+  }
+  return duplicates;
+}
+
+/**
+ * Formats deduplicated, non-internal open tab URLs into a newline-separated list.
+ */
+export function formatAllTabUrls(
+  tabs: TabMeta[],
+  cleanUrlFn: (url: string) => string
+): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const tab of tabs) {
+    if (tab.isInternal || tab.isPrivate) continue;
+    const cleaned = cleanUrlFn(tab.url);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    lines.push(cleaned);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Loads saved named tab sessions cleanly from raw parsed JSON.
+ */
+export function sanitizeSavedSessions(raw: unknown): SavedSession[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedSession[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<SavedSession>;
+    if (typeof rec.id !== 'string' || typeof rec.name !== 'string' || !rec.name.trim()) continue;
+    if (!Array.isArray(rec.tabs)) continue;
+    const validTabs = rec.tabs
+      .filter(
+        (t): t is { title: string; url: string; spaceId?: string } =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof t.url === 'string' &&
+          /^https?:\/\//i.test(t.url)
+      )
+      .map((t) => ({
+        title: typeof t.title === 'string' && t.title.trim() ? t.title : t.url,
+        url: t.url.trim(),
+        spaceId: t.spaceId ? sanitizeSpaceId(t.spaceId) : undefined,
+      }));
+    if (validTabs.length === 0) continue;
+    out.push({
+      id: rec.id,
+      name: rec.name.trim().slice(0, 60),
+      createdAt:
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+          ? rec.createdAt
+          : Date.now(),
+      tabs: validTabs,
+    });
+  }
+  return out;
+}
+
+/**
+ * Builds a portable, secret-free JSON backup of Dwok preferences and bookmarks.
+ * Never includes vault passwords, OAuth tokens, or private session history.
+ */
+export function buildSettingsBackupPayload(store: BrowserStore) {
+  return {
+    app: 'dwok-browser',
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    settings: { ...store.settings },
+    bookmarks: store.bookmarks,
+    pinnedSites: store.pinnedSites,
+  };
+}
+
+/**
+ * Validates an imported settings backup payload and extracts safe preference fields.
+ */
+export function sanitizeSettingsBackup(
+  raw: unknown
+): { settings?: Partial<BrowserSettings>; bookmarks?: Bookmark[] } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.app !== 'dwok-browser' || !obj.settings || typeof obj.settings !== 'object') {
+    return null;
+  }
+  const s = obj.settings as Partial<BrowserSettings>;
+  const safeSettings: Partial<BrowserSettings> = {};
+  if (typeof s.searchEngine === 'string') safeSettings.searchEngine = s.searchEngine;
+  if (typeof s.theme === 'string') safeSettings.theme = s.theme;
+  if (typeof s.accentColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(s.accentColor)) {
+    safeSettings.accentColor = s.accentColor;
+  }
+  if (s.tabLayout === 'topbar' || s.tabLayout === 'sidebar') safeSettings.tabLayout = s.tabLayout;
+  if (typeof s.bookmarksBarVisible === 'boolean') safeSettings.bookmarksBarVisible = s.bookmarksBarVisible;
+  if (typeof s.adblockEnabled === 'boolean') safeSettings.adblockEnabled = s.adblockEnabled;
+  if (typeof s.httpsUpgrade === 'boolean') safeSettings.httpsUpgrade = s.httpsUpgrade;
+  if (typeof s.stripTrackingParams === 'boolean') safeSettings.stripTrackingParams = s.stripTrackingParams;
+  if (typeof s.deAmpEnabled === 'boolean') safeSettings.deAmpEnabled = s.deAmpEnabled;
+  if (typeof s.forgetfulBrowsing === 'boolean') safeSettings.forgetfulBrowsing = s.forgetfulBrowsing;
+  if (typeof s.speedreaderAutoEnabled === 'boolean') safeSettings.speedreaderAutoEnabled = s.speedreaderAutoEnabled;
+  if (typeof s.closeWindowOnLastTab === 'boolean') safeSettings.closeWindowOnLastTab = s.closeWindowOnLastTab;
+  if (s.startupBehavior === 'newtab' || s.startupBehavior === 'restore' || s.startupBehavior === 'homepage') {
+    safeSettings.startupBehavior = s.startupBehavior;
+  }
+  if (Array.isArray(s.customBlockedDomains)) {
+    safeSettings.customBlockedDomains = s.customBlockedDomains.filter((d): d is string => typeof d === 'string').slice(0, 500);
+  }
+  if (Array.isArray(s.forgetfulHosts)) {
+    safeSettings.forgetfulHosts = s.forgetfulHosts.filter((d): d is string => typeof d === 'string').slice(0, 200);
+  }
+  if (Array.isArray(s.speedreaderExcludedHosts)) {
+    safeSettings.speedreaderExcludedHosts = s.speedreaderExcludedHosts.filter((d): d is string => typeof d === 'string').slice(0, 200);
+  }
+
+  let safeBookmarks: Bookmark[] | undefined;
+  if (Array.isArray(obj.bookmarks)) {
+    safeBookmarks = obj.bookmarks
+      .filter(
+        (b): b is Bookmark =>
+          Boolean(b) &&
+          typeof b === 'object' &&
+          typeof (b as Bookmark).id === 'string' &&
+          typeof (b as Bookmark).title === 'string' &&
+          typeof (b as Bookmark).url === 'string' &&
+          /^https?:\/\//i.test((b as Bookmark).url)
+      )
+      .slice(0, 2000);
+  }
+
+  return { settings: safeSettings, bookmarks: safeBookmarks };
+}
+

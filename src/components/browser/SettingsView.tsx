@@ -73,6 +73,7 @@ import {
   deriveFingerprintSeed,
   formatByteSize,
   PROFILE_PRESETS,
+  toggleHostInList,
 } from '../../utils/browserState';
 import {
   CHROME_STORE_FEATURED,
@@ -138,6 +139,8 @@ interface SettingsViewProps {
   onGoogleSignIn?: () => void;
   onGoogleSignOut?: () => void;
   onRefreshGmail?: () => void;
+  onExportSettingsBackup?: () => void;
+  onImportSettingsBackup?: (rawJson: string, fileName: string) => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -258,6 +261,9 @@ const SETTING_SEARCH_INDEX: Array<{
   { id: 's-fp', label: 'Block fingerprinting', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'webgl canvas timezone dpr strict' },
   { id: 's-cookies', label: 'Block third-party cookies', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'tracking cookie' },
   { id: 's-strip', label: 'Strip tracking URL parameters', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'utm fbclid gclid clean url' },
+  { id: 's-deamp', label: 'De-AMP direct URLs', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'amp google bypass canonical brave' },
+  { id: 's-forgetful', label: 'Forgetful Browsing', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'auto clear site data close tab brave' },
+  { id: 's-speedreader', label: 'Speedreader auto-distill', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'reader mode clean article brave' },
   { id: 's-scripts', label: 'Block scripts (JavaScript)', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'js noscript' },
   { id: 's-lists', label: 'Filter lists (EasyList, EasyPrivacy)', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'blocklist annoyances social' },
   { id: 's-custom-rules', label: 'Custom domain rules', section: 'shields', sectionLabel: 'Shields & Ad Blocker', keywords: 'allowlist exception block' },
@@ -414,10 +420,13 @@ export function SettingsView({
   onGoogleSignIn,
   onGoogleSignOut,
   onRefreshGmail,
+  onExportSettingsBackup,
+  onImportSettingsBackup,
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const extFileInputRef = useRef<HTMLInputElement>(null);
   const filterFileInputRef = useRef<HTMLInputElement>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [navSearch, setNavSearch] = useState('');
 
@@ -460,6 +469,7 @@ export function SettingsView({
   const [profileMode, setProfileMode] = useState<FingerprintMode>('strict');
   const [profilePlatform, setProfilePlatform] = useState<'Windows' | 'macOS' | 'Linux'>('Windows');
   const [keepActiveInput, setKeepActiveInput] = useState('');
+  const [forgetfulHostInput, setForgetfulHostInput] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
 
   if (!open) return null;
@@ -630,7 +640,7 @@ export function SettingsView({
       {/* Top Bar matching Chrome & Brave Settings */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--diynosk-border)] bg-[var(--diynosk-surface)] px-5">
         <div className="flex w-52 shrink-0 items-center gap-2.5 max-md:w-auto">
-          <DwokLogo className="h-6 w-6 shrink-0" />
+          <DwokLogo size={24} accentColor={settings.accentColor} className="shrink-0" />
           <h1 className="text-base font-semibold tracking-tight">Settings</h1>
         </div>
 
@@ -1188,6 +1198,145 @@ export function SettingsView({
                       }}
                     />
                   </SettingRow>
+
+                  <SettingRow
+                    label="De-AMP direct URLs"
+                    description="Bypasses Google AMP viewer and cache wrappers to load publisher pages directly."
+                  >
+                    <ToggleSwitch
+                      checked={settings.deAmpEnabled !== false}
+                      label="De-AMP direct URLs"
+                      accentColor={settings.accentColor}
+                      onChange={(deAmpEnabled) => onUpdateSettings({ deAmpEnabled })}
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    label="Forgetful Browsing"
+                    description="Automatically clears a site's session permissions and history when you close its last tab."
+                  >
+                    <ToggleSwitch
+                      checked={Boolean(settings.forgetfulBrowsing)}
+                      label="Forgetful Browsing"
+                      accentColor={settings.accentColor}
+                      onChange={(forgetfulBrowsing) =>
+                        onUpdateSettings({ forgetfulBrowsing })
+                      }
+                    />
+                  </SettingRow>
+
+                  <div className="py-3.5 space-y-2.5">
+                    <div>
+                      <div className="text-[13px] font-medium text-[var(--diynosk-text)]">
+                        Sites forgotten on close
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--diynosk-muted)]">
+                        Always clear history and permissions when closing the last tab for these hosts.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const host = normalizeHost(forgetfulHostInput);
+                        if (!host) return;
+                        const current = settings.forgetfulHosts ?? [];
+                        if (!current.includes(host)) {
+                          onUpdateSettings({
+                            forgetfulHosts: toggleHostInList(current, host),
+                          });
+                        }
+                        setForgetfulHostInput('');
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={forgetfulHostInput}
+                        onChange={(e) => setForgetfulHostInput(e.target.value)}
+                        placeholder="example.com"
+                        aria-label="Add site to forget on close"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-3 text-xs placeholder:text-[var(--diynosk-muted)] focus:border-[var(--diynosk-accent)] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] px-3 text-xs font-medium text-[var(--diynosk-text)] hover:bg-[var(--diynosk-hover)]"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        Add
+                      </button>
+                    </form>
+                    {(settings.forgetfulHosts ?? []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(settings.forgetfulHosts ?? []).map((host) => (
+                          <span
+                            key={host}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-1 text-[11px] font-medium text-[var(--diynosk-text)]"
+                          >
+                            {host}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${host} from forgotten sites`}
+                              onClick={() =>
+                                onUpdateSettings({
+                                  forgetfulHosts: toggleHostInList(settings.forgetfulHosts, host),
+                                })
+                              }
+                              className="text-[var(--diynosk-muted)] hover:text-[#F87171]"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <SettingRow
+                    label="Speedreader auto-distill"
+                    description="Automatically opens article and docs pages in clean, distraction-free reader view."
+                  >
+                    <ToggleSwitch
+                      checked={Boolean(settings.speedreaderAutoEnabled)}
+                      label="Speedreader auto-distill"
+                      accentColor={settings.accentColor}
+                      onChange={(speedreaderAutoEnabled) =>
+                        onUpdateSettings({ speedreaderAutoEnabled })
+                      }
+                    />
+                  </SettingRow>
+
+                  {(settings.speedreaderExcludedHosts ?? []).length > 0 && (
+                    <div className="py-3 space-y-2">
+                      <div className="text-xs font-medium text-[var(--diynosk-muted)]">
+                        Speedreader skipped sites
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(settings.speedreaderExcludedHosts ?? []).map((host) => (
+                          <span
+                            key={host}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--diynosk-border)] bg-[var(--diynosk-omnibox)] px-2 py-1 text-[11px] font-medium text-[var(--diynosk-text)]"
+                          >
+                            {host}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${host} from Speedreader skipped sites`}
+                              onClick={() =>
+                                onUpdateSettings({
+                                  speedreaderExcludedHosts: toggleHostInList(
+                                    settings.speedreaderExcludedHosts,
+                                    host
+                                  ),
+                                })
+                              }
+                              className="text-[var(--diynosk-muted)] hover:text-[#F87171]"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <SettingRow label="Block scripts (JavaScript)" description="Highest protection; may break interactive sites.">
                     <ToggleSwitch
@@ -2137,7 +2286,7 @@ export function SettingsView({
                           { value: 'homepage', label: 'Open your homepage URL' },
                         ] as Array<{ value: StartupBehavior; label: string }>
                       ).map((opt) => {
-                        const checked = (settings.startupBehavior ?? 'newtab') === opt.value;
+                        const checked = (settings.startupBehavior ?? 'restore') === opt.value;
                         return (
                           <label
                             key={opt.value}
@@ -2161,6 +2310,20 @@ export function SettingsView({
                       })}
                     </div>
                   </div>
+
+                  <SettingRow
+                    label="Close window when closing last tab"
+                    description="Exits the window cleanly when you close the final tab, like Brave."
+                  >
+                    <ToggleSwitch
+                      checked={settings.closeWindowOnLastTab !== false}
+                      label="Close window when closing last tab"
+                      accentColor={settings.accentColor}
+                      onChange={(closeWindowOnLastTab) =>
+                        onUpdateSettings({ closeWindowOnLastTab })
+                      }
+                    />
+                  </SettingRow>
 
                   <SettingRow label="Homepage URL" description="Used when clicking the Home button or choosing homepage startup.">
                     <input
@@ -2527,16 +2690,36 @@ export function SettingsView({
                   }
                 >
                   {!googleUser ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-                      <div className="text-xs text-[var(--diynosk-muted)]">
-                        Not signed in. No account data is stored locally.
+                    <div className="space-y-3 py-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs text-[var(--diynosk-muted)]">
+                          Not signed in. No account data is stored locally.
+                        </div>
+                        {onGoogleSignIn && (
+                          <GoogleSignInButton
+                            disabled={googleSigningIn}
+                            label={googleSigningIn ? 'Signing in…' : 'Sign in with Google'}
+                            onClick={onGoogleSignIn}
+                          />
+                        )}
                       </div>
-                      {onGoogleSignIn && (
-                        <GoogleSignInButton
-                          disabled={googleSigningIn}
-                          label={googleSigningIn ? 'Signing in…' : 'Sign in with Google'}
-                          onClick={onGoogleSignIn}
-                        />
+                      {gmailError && (
+                        <div
+                          role="alert"
+                          className="flex items-start justify-between gap-3 rounded-lg border border-[#F87171]/35 bg-[#F87171]/10 px-3 py-2 text-xs text-[#F87171]"
+                        >
+                          <span className="min-w-0 leading-relaxed">{gmailError}</span>
+                          {onGoogleSignIn && (
+                            <button
+                              type="button"
+                              disabled={googleSigningIn}
+                              onClick={onGoogleSignIn}
+                              className="shrink-0 font-medium underline disabled:opacity-50"
+                            >
+                              Retry
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   ) : (
@@ -3247,6 +3430,58 @@ export function SettingsView({
                     </SettingRow>
                   )}
                 </SettingsCard>
+
+                {(onExportSettingsBackup || onImportSettingsBackup) && (
+                  <SettingsCard title="Backup & Restore">
+                    <SettingRow
+                      label="Settings backup (.json)"
+                      description="Exports preferences, bookmarks, and pinned shortcuts without passwords or account tokens."
+                    >
+                      <div className="flex items-center gap-2">
+                        {onExportSettingsBackup && (
+                          <button
+                            type="button"
+                            onClick={onExportSettingsBackup}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] px-3 text-xs font-medium hover:bg-[var(--diynosk-hover)]"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            Export backup
+                          </button>
+                        )}
+                        {onImportSettingsBackup && (
+                          <>
+                            <input
+                              ref={backupFileInputRef}
+                              type="file"
+                              accept=".json,application/json"
+                              className="hidden"
+                              onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                if (!file) return;
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result === 'string') {
+                                    onImportSettingsBackup(reader.result, file.name);
+                                  }
+                                };
+                                reader.readAsText(file);
+                                event.target.value = '';
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => backupFileInputRef.current?.click()}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--diynosk-border)] px-3 text-xs font-medium hover:bg-[var(--diynosk-hover)]"
+                            >
+                              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                              Import backup
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </SettingRow>
+                  </SettingsCard>
+                )}
 
                 <SettingsCard title="Reset">
                   <SettingRow

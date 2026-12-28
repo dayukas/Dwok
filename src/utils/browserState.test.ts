@@ -4,16 +4,28 @@ import {
   buildOmniboxSuggestions,
   clampZoom,
   closeOtherTabs,
+  closeTabsToLeft,
   closeTabsToRight,
+  collectUniqueBookmarkableTabs,
+  buildSettingsBackupPayload,
   countFindMatches,
   createDefaultStore,
   cycleTabId,
   deriveFingerprintSeed,
+  estimateReadingMinutes,
   filterCutoffForTimeRange,
+  findDuplicateTabIds,
+  formatAllTabUrls,
+  formatMarkdownLink,
   reorderTabs,
   resolveSitePermission,
+  sanitizeRestoredSession,
+  sanitizeSavedSessions,
+  sanitizeSettingsBackup,
+  sortTabsByDomain,
   sortTabsPinnedFirst,
   stepZoom,
+  toggleHostInList,
 } from './browserState.ts';
 import {
   evaluateUrlShields,
@@ -63,7 +75,11 @@ test('default settings reflect Diynosk Crimson topbar and Shields privacy baseli
   assert.equal(store.settings.globalPrivacyControl, true);
   assert.equal(store.settings.passwordAutofillEnabled, true);
   assert.equal(store.settings.vaultAutoLockMinutes, 10);
-  assert.equal(store.settings.startupBehavior, 'newtab');
+  assert.equal(store.settings.startupBehavior, 'restore');
+  assert.equal(store.settings.closeWindowOnLastTab, true);
+  assert.equal(store.settings.deAmpEnabled, true);
+  assert.equal(store.settings.forgetfulBrowsing, false);
+  assert.equal(store.settings.speedreaderAutoEnabled, false);
   assert.equal(store.settings.activeProfile, 'Default');
   assert.equal(store.totalBlocked, 0);
   assert.equal(store.pinnedSites.length, 0);
@@ -297,3 +313,159 @@ test('parseFilterListFile parses ABP and hosts lists while skipping comments and
     'coinhive.com'
   );
 });
+
+test('sanitizeRestoredSession filters private/unsafe URLs, deduplicates IDs, cleans groups, and keeps valid activeSpaceId', () => {
+  const result = sanitizeRestoredSession({
+    tabs: [
+      { id: 't1', webviewLabel: 't1', title: 'Rust', url: 'https://www.rust-lang.org/', isPrivate: false, groupId: 'g1' },
+      { id: 't1', webviewLabel: 't1', title: 'Dup', url: 'https://example.com/', isPrivate: false },
+      { id: 't2', webviewLabel: 't2', title: 'Priv', url: 'https://secret.example/', isPrivate: true },
+      { id: 't3', webviewLabel: 't3', title: 'Bad', url: 'javascript:alert(1)', isPrivate: false },
+      { id: 't4', webviewLabel: 't4', title: 'Tauri', url: 'https://v2.tauri.app/', isPrivate: false, groupId: 'missing' },
+    ],
+    groups: [
+      { id: 'g1', name: 'Dev', color: 'rose', collapsed: false },
+      { id: 'g1', name: 'Dup', color: 'blue', collapsed: true },
+    ],
+    activeTabId: 't2',
+    activeSpaceId: 'work',
+  });
+  assert.ok(result);
+  assert.deepEqual(result.tabs.map((t) => t.id), ['t1', 't4']);
+  assert.equal(result.tabs[0].groupId, 'g1');
+  assert.equal(result.tabs[1].groupId, null);
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.activeTabId, 't1');
+  assert.equal(result.activeSpaceId, 'work');
+  assert.equal(sanitizeRestoredSession(null), null);
+  assert.equal(sanitizeRestoredSession({ tabs: [] }), null);
+});
+
+test('toggleHostInList normalizes, deduplicates, adds, and removes hosts cleanly', () => {
+  const added = toggleHostInList(undefined, 'https://Example.COM/page');
+  assert.deepEqual(added, ['example.com']);
+  const second = toggleHostInList(added, 'docs.rs');
+  assert.deepEqual(second, ['example.com', 'docs.rs']);
+  const removed = toggleHostInList(second, 'EXAMPLE.com');
+  assert.deepEqual(removed, ['docs.rs']);
+});
+
+test('estimateReadingMinutes enforces 1 min floor and scales with word count', () => {
+  assert.equal(estimateReadingMinutes('short text'), 1);
+  const mediumText = Array.from({ length: 650 }, () => 'word').join(' ');
+  assert.equal(estimateReadingMinutes(mediumText), 3);
+  const longText = Array.from({ length: 720 }, () => 'word').join(' ');
+  assert.equal(estimateReadingMinutes(longText), 4);
+});
+
+test('countFindMatches respects matchCase and wholeWord options', () => {
+  assert.equal(countFindMatches('Rust rust rustic RUST', 'rust'), 4);
+  assert.equal(countFindMatches('Rust rust rustic RUST', 'rust', { matchCase: true }), 2);
+  assert.equal(countFindMatches('Rust rust rustic RUST', 'rust', { wholeWord: true }), 3);
+  assert.equal(
+    countFindMatches('Rust rust rustic RUST', 'rust', { matchCase: true, wholeWord: true }),
+    1
+  );
+});
+
+test('findDuplicateTabIds preserves pinned, active, and earliest tabs', () => {
+  const tabs = [
+    makeTab('t1', { url: 'https://example.com/' }),
+    makeTab('t2', { url: 'https://example.com' }),
+    makeTab('t3', { url: 'https://example.com/', isPinned: true }),
+    makeTab('t4', { url: 'https://other.example/' }),
+    makeTab('t5', { url: 'https://other.example/' }),
+  ];
+  assert.deepEqual(findDuplicateTabIds(tabs, 't5'), ['t1', 't2', 't4']);
+});
+
+test('formatAllTabUrls returns deduplicated clean URLs skipping internal and private tabs', () => {
+  const tabs = [
+    makeTab('t1', { url: 'diynosk://newtab', isInternal: true }),
+    makeTab('t2', { url: 'https://example.com/?utm_source=x' }),
+    makeTab('t3', { url: 'https://example.com/' }),
+    makeTab('t4', { url: 'https://secret.example/', isPrivate: true }),
+    makeTab('t5', { url: 'https://v2.tauri.app/' }),
+  ];
+  const out = formatAllTabUrls(tabs, (u) => u.replace(/\?.*$/, ''));
+  assert.equal(out, 'https://example.com/\nhttps://v2.tauri.app/');
+});
+
+test('sanitizeSavedSessions and settings backup helpers validate safely and strip unsafe data', () => {
+  const sessions = sanitizeSavedSessions([
+    {
+      id: 's1',
+      name: 'Research',
+      createdAt: 100,
+      tabs: [
+        { title: 'Rust', url: 'https://www.rust-lang.org/' },
+        { title: 'Bad', url: 'javascript:alert(1)' },
+      ],
+    },
+    { id: 's2', name: 'Empty', tabs: [] },
+  ]);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].tabs.length, 1);
+
+  const store = createDefaultStore();
+  store.settings.accentColor = '#10B981';
+  const payload = buildSettingsBackupPayload(store);
+  const parsed = sanitizeSettingsBackup(payload);
+  assert.ok(parsed?.settings);
+  assert.equal(parsed?.settings?.accentColor, '#10B981');
+  assert.equal(sanitizeSettingsBackup({ app: 'other', settings: {} }), null);
+});
+
+test('closeTabsToLeft preserves pinned tabs, pivot tab, and tabs to the right', () => {
+  const tabs = [
+    makeTab('p1', { isPinned: true }),
+    makeTab('t1'),
+    makeTab('t2'),
+    makeTab('t3'),
+  ];
+  const kept = closeTabsToLeft(tabs, 't2').map((t) => t.id);
+  assert.deepEqual(kept, ['p1', 't2', 't3']);
+});
+
+test('sortTabsByDomain keeps pinned tabs first and sorts web tabs by host then title', () => {
+  const tabs = [
+    makeTab('p1', { isPinned: true, url: 'https://zeta.example/' }),
+    makeTab('t1', { url: 'diynosk://newtab', isInternal: true, title: 'New Tab' }),
+    makeTab('t2', { url: 'https://z.example/', title: 'Z' }),
+    makeTab('t3', { url: 'https://a.example/', title: 'B' }),
+    makeTab('t4', { url: 'https://a.example/', title: 'A' }),
+  ];
+  const sorted = sortTabsByDomain(tabs).map((t) => t.id);
+  assert.deepEqual(sorted, ['p1', 't4', 't3', 't2', 't1']);
+});
+
+test('formatMarkdownLink escapes brackets and uses clean URL', () => {
+  const out = formatMarkdownLink(
+    'Docs [v2]',
+    'https://example.com/guide?utm_source=x',
+    (u) => u.replace(/\?.*$/, '')
+  );
+  assert.equal(out, '[Docs \\[v2\\]](https://example.com/guide)');
+});
+
+test('collectUniqueBookmarkableTabs skips internal, private, and already bookmarked URLs', () => {
+  const tabs = [
+    makeTab('t1', { url: 'diynosk://newtab', isInternal: true }),
+    makeTab('t2', { url: 'https://secret.example/', isPrivate: true }),
+    makeTab('t3', { url: 'https://example.com/?utm_source=a', title: 'Example' }),
+    makeTab('t4', { url: 'https://example.com/', title: 'Example Dup' }),
+    makeTab('t5', { url: 'https://v2.tauri.app/', title: 'Tauri' }),
+  ];
+  const existing = [{ id: 'b1', title: 'Example', url: 'https://example.com/', createdAt: 1 }];
+  const collected = collectUniqueBookmarkableTabs(tabs, existing, (u) => u.replace(/\?.*$/, ''));
+  assert.deepEqual(collected, [{ title: 'Tauri', url: 'https://v2.tauri.app/' }]);
+});
+
+test('buildOmniboxSuggestions prepends calc suggestion for arithmetic queries', () => {
+  const suggestions = buildOmniboxSuggestions('12 * 4', [], [], [], 'brave');
+  assert.equal(suggestions[0]?.kind, 'calc');
+  assert.equal(suggestions[0]?.title, '= 48');
+});
+
+
+

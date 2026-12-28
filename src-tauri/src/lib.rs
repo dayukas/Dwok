@@ -13,10 +13,9 @@ use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
 
-use crate::models::NEWTAB_URL;
 use crate::state::AppState;
 use crate::storage::load_store;
-use crate::tabs::{create_tab_impl, handle_window_resized};
+use crate::tabs::{handle_window_resized, persist_session_tabs, restore_session_tabs_impl};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -64,15 +63,19 @@ pub fn run() {
                     LogicalSize::new(initial_width, initial_height),
                 );
 
-                let app_for_resize = handle.clone();
-                window.on_window_event(move |event| {
-                    if let WindowEvent::Resized(size) = event {
-                        let _ = handle_window_resized(&app_for_resize, *size);
+                let app_for_events = handle.clone();
+                window.on_window_event(move |event| match event {
+                    WindowEvent::Resized(size) => {
+                        let _ = handle_window_resized(&app_for_events, *size);
                     }
+                    WindowEvent::CloseRequested { .. } => {
+                        persist_session_tabs(&app_for_events);
+                    }
+                    _ => {}
                 });
 
-                // Open the initial New Tab cleanly inside the shell.
-                let _ = create_tab_impl(&handle, Some(NEWTAB_URL.to_string()), false, None);
+                // Restore open tabs like Brave when startup behavior is "restore".
+                restore_session_tabs_impl(&handle);
             });
 
             Ok(())

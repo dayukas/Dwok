@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Compass, EyeOff, Globe, Loader2, Moon } from 'lucide-react';
 import { TabMeta } from '../../types/browser';
+import { getFaviconCandidates } from '../../utils/url';
 
 interface TabIconProps {
   tab: TabMeta;
@@ -8,12 +9,21 @@ interface TabIconProps {
 }
 
 export function TabIcon({ tab, accentColor }: TabIconProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const candidates = useMemo(() => {
+    if (tab.isInternal) return [];
+    const fallbacks = getFaviconCandidates(tab.url);
+    if (tab.favicon && /^https?:\/\//i.test(tab.favicon)) {
+      return [tab.favicon, ...fallbacks.filter((item) => item !== tab.favicon)];
+    }
+    return fallbacks;
+  }, [tab.favicon, tab.isInternal, tab.url]);
 
-  // Reset error state whenever a tab navigates to a new favicon URL.
+  const candidateKey = candidates.join('|');
+  const [idx, setIdx] = useState(0);
+
   useEffect(() => {
-    setImgFailed(false);
-  }, [tab.favicon]);
+    setIdx(0);
+  }, [candidateKey]);
 
   if (tab.isLoading) {
     return (
@@ -51,13 +61,14 @@ export function TabIcon({ tab, accentColor }: TabIconProps) {
     );
   }
 
-  if (tab.favicon && !imgFailed) {
+  const activeSrc = idx < candidates.length ? candidates[idx] : null;
+  if (activeSrc) {
     return (
       <img
-        src={tab.favicon}
+        src={activeSrc}
         alt=""
         referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
+        onError={() => setIdx((prev) => prev + 1)}
         className="h-3.5 w-3.5 shrink-0 rounded-[3px] object-contain"
       />
     );

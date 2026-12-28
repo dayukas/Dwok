@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::adblock::blocked_domain_for_url;
 use crate::models::{
     BlockedEvent, BlockedRequestLog, ClosedTabEntry, ContentBounds, DownloadItem, HistoryEntry,
-    TabMeta, TabsChangedEvent, NEWTAB_URL,
+    SessionTabEntry, TabMeta, TabsChangedEvent, NEWTAB_URL,
 };
 use crate::state::{now_millis, AppState};
 use crate::storage::save_store;
@@ -101,6 +101,107 @@ pub fn emit_tabs_changed(app: &AppHandle) {
         "diynosk://tabs-changed",
         payload,
     );
+}
+
+/// Persists all non-private open tabs and the active tab index atomically so
+/// Dwok reopens exactly where you left off (Brave-style session restore).
+pub fn persist_session_tabs(app: &AppHandle) {
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        if guard.tabs.is_empty() {
+            return;
+        }
+        let mut session_tabs = Vec::new();
+        let mut active_index: Option<usize> = None;
+        let active_id = guard.active_tab_id.clone();
+
+        for tab in guard.tabs.iter() {
+            if tab.is_private {
+                continue;
+            }
+            if active_id.as_deref() == Some(tab.id.as_str()) {
+                active_index = Some(session_tabs.len());
+            }
+            session_tabs.push(SessionTabEntry {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                is_pinned: tab.is_pinned,
+                space_id: tab.space_id.clone(),
+                zoom_level: tab.zoom_level,
+            });
+        }
+
+        guard.store.session_tabs = session_tabs;
+        guard.store.session_active_index = active_index;
+        guard.store.clone()
+    };
+    let _ = save_store(app, &snapshot);
+}
+
+/// Reopens saved session tabs on startup when `startup_behavior` is `"restore"`,
+/// or opens the configured homepage / New Tab page otherwise.
+pub fn restore_session_tabs_impl(app: &AppHandle) {
+    let (startup_behavior, homepage, saved_tabs, saved_active_index) = {
+        let state = app.state::<AppState>();
+        let Ok(guard) = state.inner.lock() else {
+            let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()), false, None);
+            return;
+        };
+        (
+            guard.store.settings.startup_behavior.clone(),
+            guard.store.settings.homepage.clone(),
+            guard.store.session_tabs.clone(),
+            guard.store.session_active_index,
+        )
+    };
+
+    if startup_behavior == "restore" && !saved_tabs.is_empty() {
+        let mut created_ids: Vec<String> = Vec::with_capacity(saved_tabs.len());
+        for entry in saved_tabs {
+            let target_url = if entry.url.trim().is_empty() {
+                NEWTAB_URL.to_string()
+            } else {
+                entry.url
+            };
+            if let Ok(tab) = create_tab_impl(
+                app,
+                Some(target_url),
+                false,
+                Some(entry.space_id),
+            ) {
+                {
+                    let state = app.state::<AppState>();
+                    if let Ok(mut guard) = state.inner.lock() {
+                        if let Some(t) = guard.tabs.iter_mut().find(|t| t.id == tab.id) {
+                            t.is_pinned = entry.is_pinned;
+                            t.zoom_level = entry.zoom_level.clamp(0.5, 2.0);
+                            if !entry.title.trim().is_empty() && !t.is_internal {
+                                t.title = entry.title;
+                            }
+                        }
+                    }
+                }
+                created_ids.push(tab.id);
+            }
+        }
+        if !created_ids.is_empty() {
+            let idx = saved_active_index
+                .unwrap_or(created_ids.len() - 1)
+                .min(created_ids.len() - 1);
+            let _ = switch_tab_impl(app, &created_ids[idx]);
+            return;
+        }
+    }
+
+    let initial_url = if startup_behavior == "homepage" && !homepage.trim().is_empty() {
+        homepage
+    } else {
+        NEWTAB_URL.to_string()
+    };
+    let _ = create_tab_impl(app, Some(initial_url), false, None);
 }
 
 pub fn emit_downloads_changed(app: &AppHandle) {
@@ -622,6 +723,7 @@ pub fn create_tab_impl(
 
     sync_webview_visibility(app);
     emit_tabs_changed(app);
+    persist_session_tabs(app);
     Ok(tab)
 }
 
@@ -686,6 +788,7 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
         }
         sync_webview_visibility(app);
         emit_tabs_changed(app);
+        persist_session_tabs(app);
         return Ok(());
     }
 
@@ -725,11 +828,12 @@ pub fn navigate_tab_impl(app: &AppHandle, tab_id: &str, raw_input: &str) -> Resu
 
     sync_webview_visibility(app);
     emit_tabs_changed(app);
+    persist_session_tabs(app);
     Ok(())
 }
 
 pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
-    let (removed_label, need_fallback) = {
+    let (removed_label, need_fallback, close_on_last, cleared_snapshot) = {
         let state = app.state::<AppState>();
         let mut guard = state
             .inner
@@ -755,9 +859,15 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
             }
         }
 
+        let mut store_dirty = false;
         if !removed.is_private && removed.url != NEWTAB_URL {
             if let Ok(parsed) = Url::parse(&removed.url) {
                 let closed_origin = parsed.origin().ascii_serialization();
+                let closed_host = parsed
+                    .host_str()
+                    .unwrap_or("")
+                    .trim_start_matches("www.")
+                    .to_ascii_lowercase();
                 let still_open = guard.tabs.iter().any(|t| {
                     Url::parse(&t.url)
                         .map(|u| u.origin().ascii_serialization() == closed_origin)
@@ -765,6 +875,21 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
                 });
                 if !still_open && !closed_origin.is_empty() && closed_origin != "null" {
                     guard.session_permissions.remove(&closed_origin);
+                    let forget_all = guard.store.settings.forgetful_browsing;
+                    let forget_host = !closed_host.is_empty()
+                        && guard.store.settings.forgetful_hosts.iter().any(|h| {
+                            h.trim().trim_start_matches("www.").eq_ignore_ascii_case(&closed_host)
+                        });
+                    if forget_all || forget_host {
+                        guard.store.history.retain(|entry| {
+                            Url::parse(&entry.url)
+                                .ok()
+                                .and_then(|u| u.host_str().map(|s| s.trim_start_matches("www.").to_ascii_lowercase()))
+                                .as_deref()
+                                != Some(closed_host.as_str())
+                        });
+                        store_dirty = true;
+                    }
                 }
             }
         }
@@ -777,20 +902,44 @@ pub fn close_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
                 guard.active_tab_id = Some(guard.tabs[next_idx].id.clone());
             }
         }
-        (removed.webview_label, guard.tabs.is_empty())
+
+        let is_empty = guard.tabs.is_empty();
+        let close_window = guard.store.settings.close_window_on_last_tab;
+        let cleared = if is_empty && close_window {
+            guard.store.session_tabs.clear();
+            guard.store.session_active_index = None;
+            Some(guard.store.clone())
+        } else if store_dirty {
+            Some(guard.store.clone())
+        } else {
+            None
+        };
+
+        (removed.webview_label, is_empty, close_window, cleared)
     };
 
     if let Some(wv) = app.get_webview(&removed_label) {
         let _ = wv.close();
     }
 
+    if let Some(snapshot) = cleared_snapshot {
+        let _ = save_store(app, &snapshot);
+    }
+
     if need_fallback {
+        if close_on_last {
+            if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+                let _ = window.close();
+            }
+            return Ok(());
+        }
         let _ = create_tab_impl(app, Some(NEWTAB_URL.to_string()), false, None);
         return Ok(());
     }
 
     sync_webview_visibility(app);
     emit_tabs_changed(app);
+    persist_session_tabs(app);
     Ok(())
 }
 
@@ -907,5 +1056,6 @@ pub fn switch_tab_impl(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     }
     sync_webview_visibility(app);
     emit_tabs_changed(app);
+    persist_session_tabs(app);
     Ok(())
 }

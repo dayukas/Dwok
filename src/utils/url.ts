@@ -327,6 +327,148 @@ export function isPrivateOrMetadataHost(rawUrlOrHost: string): boolean {
   return false;
 }
 
+/**
+ * Returns an ordered list of safe HTTP(S) favicon URLs for a site so bars,
+ * tabs, and shortcuts reliably show the real site logo even when `/favicon.ico` fails.
+ */
+export function getFaviconCandidates(rawUrl: string): string[] {
+  if (!rawUrl || rawUrl === NEWTAB_URL || rawUrl.startsWith('diynosk://')) {
+    return [];
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return [];
+    }
+    const host = parsed.hostname.trim().toLowerCase();
+    if (!host) return [];
+    const encodedHost = encodeURIComponent(host);
+    const candidates = [
+      `https://www.google.com/s2/favicons?domain=${encodedHost}&sz=64`,
+      `https://icons.duckduckgo.com/ip3/${encodedHost}.ico`,
+      `${parsed.origin}/favicon.ico`,
+    ];
+    return Array.from(new Set(candidates));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Brave-style De-AMP: rewrites Google AMP viewer/cache wrapper URLs and strips
+ * `amp=1` flags so navigation and copied links point to the direct publisher page.
+ */
+export function deAmpUrl(
+  rawUrl: string,
+  enabled: boolean = true
+): { url: string; rewritten: boolean } {
+  if (!enabled || !rawUrl || rawUrl === NEWTAB_URL) {
+    return { url: rawUrl, rewritten: false };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { url: rawUrl, rewritten: false };
+    }
+    const host = parsed.hostname.toLowerCase();
+
+    // 1. Google AMP viewer: https://www.google.com/amp/s/example.com/article
+    if ((host === 'google.com' || host.endsWith('.google.com')) && parsed.pathname.startsWith('/amp/')) {
+      const rest = parsed.pathname.slice('/amp/'.length);
+      const targetStr = rest.startsWith('s/')
+        ? `https://${rest.slice(2)}`
+        : `https://${rest}`;
+      try {
+        const direct = new URL(targetStr);
+        if (direct.hostname.includes('.') && !isDangerousScheme(direct.toString())) {
+          if (!direct.search && parsed.search) {
+            direct.search = parsed.search;
+          }
+          if (!direct.hash && parsed.hash) {
+            direct.hash = parsed.hash;
+          }
+          return { url: direct.toString(), rewritten: true };
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 2. AMP Project CDN cache: https://example-com.cdn.ampproject.org/c/s/example.com/path
+    if (host.endsWith('.cdn.ampproject.org')) {
+      const match = /^\/[cv]\/s\/(.+)$/i.exec(parsed.pathname);
+      if (match) {
+        try {
+          const direct = new URL(`https://${match[1]}`);
+          if (direct.hostname.includes('.') && !isDangerousScheme(direct.toString())) {
+            if (!direct.search && parsed.search) {
+              direct.search = parsed.search;
+            }
+            if (!direct.hash && parsed.hash) {
+              direct.hash = parsed.hash;
+            }
+            return { url: direct.toString(), rewritten: true };
+          }
+        } catch {
+          // Fall through
+        }
+      }
+    }
+
+    // 3. Explicit `?amp=1` or `?outputType=amp` query parameter
+    let modified = false;
+    for (const key of ['amp', 'outputType']) {
+      if (parsed.searchParams.has(key)) {
+        const val = parsed.searchParams.get(key)?.toLowerCase() ?? '';
+        if (key === 'amp' || val === 'amp') {
+          parsed.searchParams.delete(key);
+          modified = true;
+        }
+      }
+    }
+    if (modified) {
+      return { url: parsed.toString(), rewritten: true };
+    }
+    return { url: rawUrl, rewritten: false };
+  } catch {
+    return { url: rawUrl, rewritten: false };
+  }
+}
+
+/**
+ * Lightweight heuristic for Brave-style Speedreader auto-distill mode.
+ */
+export function isLikelyArticleUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl === NEWTAB_URL) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const path = parsed.pathname.toLowerCase();
+    if (!path || path === '/') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host.includes('search.brave.com') ||
+      host.includes('duckduckgo.com') ||
+      host.includes('google.com') ||
+      host.includes('mail.google.com') ||
+      host.includes('github.com') ||
+      host.includes('youtube.com')
+    ) {
+      return false;
+    }
+    if (/\/(article|articles|blog|news|post|posts|story|stories|guide|docs|wiki)\//.test(path)) {
+      return true;
+    }
+    if (/\/20\d{2}\/\d{2}\//.test(path)) {
+      return true;
+    }
+    return host.endsWith('.substack.com') || host === 'medium.com';
+  } catch {
+    return false;
+  }
+}
+
 export function getCleanUrl(rawUrl: string): string {
-  return stripTrackingParams(rawUrl, true).url;
+  const { url: direct } = deAmpUrl(rawUrl, true);
+  return stripTrackingParams(direct, true).url;
 }

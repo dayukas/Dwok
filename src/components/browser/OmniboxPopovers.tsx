@@ -1,14 +1,19 @@
 import {
+  ArrowDownAZ,
   Bookmark,
   BookMarked,
   Check,
   ChevronRight,
+  ClipboardPaste,
   Columns2,
   Copy,
   Cpu,
   Download,
   EyeOff,
+  FileCode2,
   FileText,
+  FolderClock,
+  FolderPlus,
   HelpCircle,
   History,
   KeyRound,
@@ -21,6 +26,8 @@ import {
   Plus,
   Printer,
   Puzzle,
+  QrCode,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
@@ -33,6 +40,7 @@ import {
   BrowserExtensionItem,
   BrowserProfile,
   BrowserSettings,
+  ClosedTabEntry,
   DownloadItem,
   DrawerTab,
   PageExportFormat,
@@ -57,6 +65,7 @@ import { ActivePopover, PopoverAnchor } from './OmniboxBar';
 import { PasswordVaultPopover } from './PasswordVaultPopover';
 import { SelectMenu } from './SelectMenu';
 import { ShieldsPanel } from './ShieldsPanel';
+import { SiteFavicon } from './SiteFavicon';
 import { VaultEntryMetadata, VaultStatus } from '../../utils/passwordVault';
 
 interface OmniboxPopoversProps {
@@ -115,6 +124,21 @@ interface OmniboxPopoversProps {
   onAutofillEntry?: (entry: VaultEntryMetadata) => Promise<void>;
   googleEmail?: string | null;
   gmailUnreadCount?: number | null;
+  onShredHost?: (host: string) => void;
+  recentlyClosedItems?: ClosedTabEntry[];
+  onRestoreClosedTabAt?: (index: number) => void;
+  onOpenQrCode?: (url: string) => void;
+  isInReadingList?: boolean;
+  onToggleReadingListCurrent?: () => void;
+  duplicateCount?: number;
+  onPasteAndGo?: () => void;
+  onOpenSessions?: () => void;
+  onCopyAllTabUrls?: () => void;
+  onCloseDuplicateTabs?: () => void;
+  onBookmarkAllTabs?: () => void;
+  onReloadAllTabs?: () => void;
+  onSortTabsByDomain?: () => void;
+  onCopyMarkdownLink?: () => void;
 }
 
 const PERMISSION_LABELS: Array<{
@@ -192,6 +216,21 @@ export function OmniboxPopovers({
   onAutofillEntry,
   googleEmail = null,
   gmailUnreadCount = null,
+  onShredHost,
+  recentlyClosedItems = [],
+  onRestoreClosedTabAt,
+  onOpenQrCode,
+  isInReadingList = false,
+  onToggleReadingListCurrent,
+  duplicateCount = 0,
+  onPasteAndGo,
+  onOpenSessions,
+  onCopyAllTabUrls,
+  onCloseDuplicateTabs,
+  onBookmarkAllTabs,
+  onReloadAllTabs,
+  onSortTabsByDomain,
+  onCopyMarkdownLink,
 }: OmniboxPopoversProps) {
   if (!activePopover) return null;
 
@@ -229,6 +268,7 @@ export function OmniboxPopovers({
           onToggleSiteShieldsPause={onToggleSiteShieldsPause}
           onOpenSettingsSection={onOpenSettingsSection}
           onOpenInspector={() => onOpenDrawer('devtools')}
+          onShredHost={onShredHost}
         />
       )}
 
@@ -311,22 +351,69 @@ export function OmniboxPopovers({
           style={anchoredStyle(popoverAnchor, 320, false)}
           className="fixed w-80 rounded-xl border border-[var(--diynosk-border)] bg-[var(--diynosk-surface-elevated)] p-4 text-[var(--diynosk-text)] shadow-2xl"
         >
-          <div className="flex items-center gap-2 border-b border-[var(--diynosk-border)] pb-3">
-            <Lock
-              className={`h-4 w-4 shrink-0 ${secure ? 'text-[#10B981]' : 'text-[#F59E0B]'}`}
-            />
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">
-                {activeTab?.isInternal ? 'Dwok Page' : getDisplayHost(origin)}
-              </div>
-              <div className="text-[11px] text-[var(--diynosk-muted)]">
-                {activeTab?.isInternal
-                  ? 'Internal browser page'
-                  : secure
-                    ? 'Connection is secure (HTTPS)'
-                    : 'Not secure (HTTP)'}
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--diynosk-border)] pb-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Lock
+                className={`h-4 w-4 shrink-0 ${secure ? 'text-[#10B981]' : 'text-[#F59E0B]'}`}
+              />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold">
+                  {activeTab?.isInternal ? 'Dwok Page' : getDisplayHost(origin)}
+                </div>
+                <div className="text-[11px] text-[var(--diynosk-muted)]">
+                  {activeTab?.isInternal
+                    ? 'Internal browser page'
+                    : secure
+                      ? 'Connection is secure (HTTPS)'
+                      : 'Not secure (HTTP)'}
+                </div>
               </div>
             </div>
+            {!activeTab?.isInternal && activeTab && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                {onToggleReadingListCurrent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleReadingListCurrent();
+                      onClosePopover();
+                    }}
+                    aria-label={isInReadingList ? 'Remove from reading list' : 'Save to reading list'}
+                    title={isInReadingList ? 'Remove from reading list' : 'Save to reading list'}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                    style={isInReadingList ? { color: settings.accentColor } : undefined}
+                  >
+                    <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                {onOpenQrCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenQrCode(activeTab.url);
+                      onClosePopover();
+                    }}
+                    aria-label="Create QR code for this page"
+                    title="Create QR code"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                  >
+                    <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCopyCleanUrl();
+                    onClosePopover();
+                  }}
+                  aria-label="Copy clean link"
+                  title="Copy clean link (AMP & trackers stripped)"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--diynosk-muted)] hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="mt-3 space-y-2.5">
@@ -840,6 +927,28 @@ export function OmniboxPopovers({
                 <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+T</kbd>
               </button>
 
+              {recentlyClosedItems.length > 0 && onRestoreClosedTabAt && (
+                <div className="space-y-0.5 px-1 pb-1">
+                  {recentlyClosedItems.slice(0, 3).map((item, idx) => (
+                    <button
+                      key={`${item.closedAt}-${idx}`}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onClosePopover();
+                        onRestoreClosedTabAt(idx);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md py-1 pr-2 pl-7 text-left text-[11px] text-[var(--diynosk-muted)] transition-colors hover:bg-[var(--diynosk-hover)] hover:text-[var(--diynosk-text)]"
+                    >
+                      <SiteFavicon url={item.url} title={item.title} size={12} />
+                      <span className="min-w-0 flex-1 truncate">
+                        {item.title || getDisplayHost(item.url)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -870,6 +979,128 @@ export function OmniboxPopovers({
                   Sleep inactive tabs
                 </span>
               </button>
+
+              {onPasteAndGo && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onPasteAndGo();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ClipboardPaste className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Paste &amp; go
+                  </span>
+                </button>
+              )}
+
+              {onOpenSessions && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onOpenSessions();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <FolderClock className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Saved sessions…
+                  </span>
+                </button>
+              )}
+
+              {onCopyAllTabUrls && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onCopyAllTabUrls();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Copy className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Copy all tab URLs
+                  </span>
+                </button>
+              )}
+
+              {duplicateCount > 0 && onCloseDuplicateTabs && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onCloseDuplicateTabs();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Trash2 className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Close duplicate tabs
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-[var(--diynosk-muted)]">
+                    {duplicateCount}
+                  </span>
+                </button>
+              )}
+
+              {onBookmarkAllTabs && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onBookmarkAllTabs();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <FolderPlus className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Bookmark all open tabs
+                  </span>
+                </button>
+              )}
+
+              {onReloadAllTabs && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onReloadAllTabs();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <RefreshCw className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Reload all tabs
+                  </span>
+                </button>
+              )}
+
+              {onSortTabsByDomain && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClosePopover();
+                    onSortTabsByDomain();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ArrowDownAZ className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                    Sort tabs by domain
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -920,6 +1151,57 @@ export function OmniboxPopovers({
                     </span>
                     <kbd className="font-mono text-[10px] text-[var(--diynosk-muted)]">Ctrl+Shift+C</kbd>
                   </button>
+
+                  {onCopyMarkdownLink && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onClosePopover();
+                        onCopyMarkdownLink();
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <FileCode2 className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                        Copy link as Markdown
+                      </span>
+                    </button>
+                  )}
+
+                  {onOpenQrCode && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onClosePopover();
+                        onOpenQrCode(activeTab.url);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <QrCode className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                        Create QR code
+                      </span>
+                    </button>
+                  )}
+
+                  {onToggleReadingListCurrent && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onClosePopover();
+                        onToggleReadingListCurrent();
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 transition-colors hover:bg-[var(--diynosk-hover)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <BookMarked className="h-3.5 w-3.5 text-[var(--diynosk-muted)]" aria-hidden="true" />
+                        {isInReadingList ? 'Remove from reading list' : 'Save to reading list'}
+                      </span>
+                    </button>
+                  )}
 
                   <div className="flex items-center justify-between rounded-lg px-2.5 py-2">
                     <span className="flex items-center gap-2.5">

@@ -13,6 +13,7 @@ import { getNtpAppearance, sanitizeImageUrl } from '../../utils/themes';
 import { extractInitials, getDisplayHost, SEARCH_ENGINES } from '../../utils/url';
 import { DwokLogo } from './DiynoskLogo';
 import { SelectMenu } from './SelectMenu';
+import { SiteFavicon } from './SiteFavicon';
 
 const SEARCH_ENGINE_META: Record<
   SearchEngineId,
@@ -108,30 +109,21 @@ interface NewTabPageProps {
 }
 
 function ShortcutFavicon({ host, title }: { host: string; title: string }) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [host]);
-
-  if (!host || failed) {
+  if (!host) {
     return (
       <span className="text-xs font-semibold text-[var(--diynosk-text)]">
-        {extractInitials(title || host)}
+        {extractInitials(title)}
       </span>
     );
   }
 
   return (
-    <img
-      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
-      alt=""
-      width={24}
-      height={24}
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
-      className="h-6 w-6 rounded-sm object-contain"
+    <SiteFavicon
+      url={`https://${host}/`}
+      title={title || host}
+      size={24}
+      fallback="initials"
+      className="rounded-sm"
     />
   );
 }
